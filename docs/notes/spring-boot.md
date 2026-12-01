@@ -125,9 +125,13 @@ Opening a DB connection is expensive (TCP handshake, password auth, Postgres sta
 | `livenessState` / `readinessState` | Groups for Kubernetes probes (see below) |
 
 ### Liveness vs readiness
-- **Readiness** = "should I receive traffic?" DB down → not ready → the load balancer routes elsewhere.
-- **Liveness** = "should I be restarted?" DB down → **still alive**, because restarting doesn't fix the database.
-- Spring Boot deliberately leaves the DB **out of** liveness.
+| Probe | Question | Who acts on a failure | Action |
+|---|---|---|---|
+| **Readiness** | "Should I receive traffic?" | **Load balancer** / Service routing | Stops sending requests to this instance |
+| **Liveness** | "Should I be restarted?" | **Orchestrator** (Kubernetes kubelet) | **Kills and restarts** the container |
+
+- DB down → **not ready** (route traffic elsewhere), but **still alive**, because restarting doesn't fix the database.
+- Spring Boot deliberately leaves the DB **out of** liveness. If it were in, a DB blip would restart **every instance at once**: cold starts on top of the outage, and all instances reconnecting simultaneously to a recovering DB (a **restart storm** + **thundering herd**).
 
 > 🎯 **Interview:** "Never put dependency checks in a liveness probe. If the DB blips and liveness fails, Kubernetes restarts every instance at once and turns a blip into an outage."
 
