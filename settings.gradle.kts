@@ -4,4 +4,4 @@ plugins {
 
 rootProject.name = "distributed-ecommerce-platform"
 
-// include("services:users-service")
+include("services:users-service")

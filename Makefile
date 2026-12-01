@@ -1,4 +1,4 @@
-.PHONY: help up down ps logs reset psql psql-users psql-products psql-orders verify-isolation
+.PHONY: help up down ps logs reset psql psql-users psql-products psql-orders verify-isolation run-users
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -44,3 +44,7 @@ verify-isolation: ## Prove each service role can reach only its own database
 			fi; \
 		done; \
 	done
+
+run-users: ## Load .env and run users-service
+	@echo "Running users service..." \
+	set -a; . ./.env; set +a; ./gradlew :services:users-service:bootRun

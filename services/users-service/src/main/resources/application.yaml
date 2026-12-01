@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: users-service
+  datasource:
+    url: ${USERS_DB_URL:jdbc:postgresql://localhost:5432/users_db}
+    username: ${USERS_DB_USERNAME:users_svc}
+    password: ${USERS_DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+management:
+  endpoint:
+    health:
+      show-details: always
