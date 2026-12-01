@@ -12,6 +12,7 @@ The [journal](../distributed-ecommerce-journal.md) records *when* I learned thin
 | [java.md](java.md) | Records, interfaces, generics, `Optional`, streams, equality, nested classes, immutability, money | Week 1, Day 2 |
 | [docker.md](docker.md) | Images, containers, volumes, Compose, `.env`, healthchecks, init scripts | Week 1, Day 2 |
 | [postgres.md](postgres.md) | Roles, ownership, least privilege, `PUBLIC` default privileges, reading ACLs, `psql` variables | Week 1, Days 2–3 |
+| [spring-boot.md](spring-boot.md) | Starters, auto-configuration, the BOM, reading startup failures, `application.yaml`, placeholders, where config lives, HikariCP, Actuator health, liveness vs readiness | Week 1, Day 5 |
 | [gradle.md](gradle.md) | Multi-project builds, phases, wrapper, toolchains + foojay, version catalog, `apply false`, `gradle.properties` | Week 1, Day 4 |
 | [make.md](make.md) | Rules, `.PHONY`, `$$` escaping across layers, dry runs, confirmation guards | Week 1, Day 3 |
 
