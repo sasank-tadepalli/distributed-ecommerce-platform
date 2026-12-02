@@ -45,6 +45,6 @@ verify-isolation: ## Prove each service role can reach only its own database
 		done; \
 	done
 
-run-users: ## Load .env and run users-service
-	@echo "Running users service..." \
-	set -a; . ./.env; set +a; ./gradlew :services:users-service:bootRun
+run-users: ## Run users-service with .env loaded
+	@echo "Running users service..."
+	@set -a; . ./.env; set +a; ./gradlew :services:users-service:bootRun
