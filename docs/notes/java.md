@@ -86,6 +86,25 @@ this.products = List.copyOf(products);   // unmodifiable copy, so callers can't 
 ```
 > 🎯 **Interview:** "Is a `final` field immutable?" No. `final` protects the reference, not the object it points to.
 
+## Access modifiers
+| Modifier | Visible to |
+|---|---|
+| `public` | Everyone |
+| *(none)*, **package-private** | Only the same package. This is the **default**, unlike JS where nothing is visible until exported |
+| `protected` | Same package + subclasses |
+| `private` | Only the same class |
+
+IDE warning I hit: *"Class 'InfoResponse' is exposed outside its defined visibility scope"*. A **`public` method returned a package-private record**, so callers outside the package could call the method but not name its return type. A DTO returned by an API is part of the contract, so make it `public`.
+
+## Imports and fully qualified names
+A class's real identity is its **fully qualified name** (package + class). Two different classes can share a simple name:
+- `java.time.Clock`: the JDK's clock (`Clock.systemUTC()`, `Instant.now(clock)`)
+- `io.micrometer.core.instrument.Clock`: Micrometer's metrics clock, a completely different type
+
+Bug I hit: the IDE's auto-import picked **Micrometer's** `Clock`, so `Clock.systemUTC()` was *"undefined for the type Clock"*. Micrometer was on the classpath as a **transitive dependency**: I never added it, but the Actuator starter pulls it in. **Check auto-imports**, especially for common names (`Clock`, `List`, `Date`, `Optional`).
+- `import java.time.Clock;` lets you write `Clock` instead of the full name. It's only a shortcut and loads nothing.
+- **Static import** (`import static org.assertj.core.api.Assertions.assertThat;`) imports a static method, so you can write `assertThat(...)`. Idiomatic in tests; use sparingly elsewhere.
+
 ## Money: never use floating point
 `priceCents / 100.0` gives `699.0` instead of `699.00`. Worse, binary floating point can't represent most decimal fractions exactly (`0.1 + 0.2 != 0.3`). Store money as **integer minor units** (`long` cents) and format with integer math:
 ```java

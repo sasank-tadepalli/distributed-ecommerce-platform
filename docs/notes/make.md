@@ -61,6 +61,14 @@ Each recipe line runs in a **separate shell**, so a loop or variable spanning li
 - **Every shell variable needs `$$`**: `$$role`, `$${db%_db}`, `$$FAILED`.
 - Start with `@` so Make doesn't print the whole script.
 
+⚠️ **Bug I hit: a `\` without a `;`.**
+```makefile
+run-users:
+	@echo "Running users service..." \
+	set -a; . ./.env; set +a; ./gradlew :services:users-service:bootRun
+```
+The shell received `echo "Running users service..." set -a; …`, so **`echo` printed `set -a` instead of running it**. Without `set -a`, the `.env` variables were defined but **not exported**, Gradle never saw `USERS_DB_PASSWORD`, and the app failed with *"password authentication failed"*. The clue was the first line of output: `Running users service... set -a`. Fix: give the echo its own recipe line (it needs nothing from the next line), or end it with `; \`. Check with `make -n`.
+
 ### Shell syntax used
 | Syntax | Meaning |
 |---|---|

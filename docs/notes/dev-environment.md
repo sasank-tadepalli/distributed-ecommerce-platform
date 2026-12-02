@@ -38,5 +38,25 @@ export SDKMAN_DIR="$HOME/.sdkman"
 ```
 `[[ -s file ]]` means "the file exists and isn't empty". `&&` runs the next command only if the check passed.
 
+## GUI apps don't read `~/.zshrc`
+`~/.zshrc` runs only when a **terminal** opens. Apps launched from the Dock or Finder (VS Code, IntelliJ) never run it, so they don't see SDKMAN or anything else set up there. An editor can therefore miss a JDK that works fine in the terminal.
+
+### Pointing VS Code at JDK 21
+Symptom: *"The import java.time cannot be resolved"*. `java.time` is part of the JDK, so this means **the editor has no JDK attached**. Fix in `.vscode/settings.json` (gitignored, since the path is machine-specific):
+```json
+"java.configuration.runtimes": [
+  { "name": "JavaSE-21", "path": "/Users/<me>/.sdkman/candidates/java/current", "default": true }
+]
+```
+- `name` must be exactly `JavaSE-21`.
+- `current` is SDKMAN's link to the active version, so the setting survives upgrades.
+- Then ⌘⇧P → **"Java: Clean Java Language Server Workspace"**.
+
+### The old Java applet plugin crashed the Java extension
+The extension scans the machine for every Java install. An old Intel-only Oracle Java 8 browser plugin (`/Library/Internet Plug-Ins/JavaAppletPlugin.plugin`) couldn't run on Apple Silicon (*"error: 86 (Bad CPU type in executable)"*), which crashed the language server with *"AssertionFailedException: null argument"*. The real cause was in the extension's log (`…/redhat.java/jdt_ws/.metadata/.log`). Fix: quit VS Code, delete the plugin (and `/Library/PreferencePanes/JavaControlPanel.prefPane`) with `sudo rm -rf`, then clean the workspace.
+
+### When the IDE and the build disagree, trust the build
+`./gradlew compileJava` is the source of truth. If Gradle compiles but the editor shows errors, the problem is the **editor's setup**, not the code.
+
 ## `curl … | bash`
 This pipes a script from the internet straight into your shell, so it runs without you reading it first. It's acceptable for well-known tools over HTTPS, but the safer habit is to download the script, read it, then run it.
