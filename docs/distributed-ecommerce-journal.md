@@ -33,7 +33,7 @@ Entries are written in a **teacher-review session**. When I say *"Let's journal"
 
 | Phase | Weeks | Milestone | Status | Done on |
 |---|---|---|---|---|
-| 0 | 1 | Foundations: Java 21, repo skeleton, Gradle, Postgres in compose | 🟡 In progress | |
+| 0 | 1 | Foundations: Java 21, repo skeleton, Gradle, Postgres in compose | ✅ Done | 2026-12-04 |
 | 1 | 2–5 | Users & Auth service: REST, JPA, Flyway, JWT, RBAC, auditing, tests | ⬜ | |
 | 2 | 6–8 | Products & Inventory: catalog, Redis cache, oversell protection | ⬜ | |
 | 3 | 9–11 | Orders: cart, state machine, resilience, idempotency, outbox | ⬜ | |
@@ -57,9 +57,9 @@ Status key: ⬜ Not started · 🟡 In progress · ✅ Done · 🔴 Blocked
 | 4 | 2026-11-24 (journaled 12-01 after the Thanksgiving break) | Made the repo root a Gradle multi-project build: `settings.gradle.kts` (project list + foojay toolchain resolver), a root `build.gradle.kts` that only declares plugins with `apply false`, a version catalog (`libs.versions.toml`) with Spring Boot 4.2.0, `gradle.properties` enabling build cache, parallel builds and configuration cache, a committed wrapper pinning Gradle 9.9.2, and a daemon JVM pin to Java 21. | Gradle builds run in three phases (initialization → configuration → execution), and nothing runs without a settings file. Pin every layer for reproducible builds: the wrapper pins Gradle, the daemon JVM file pins the JVM running Gradle, the toolchain pins the JDK compiling the code. `.properties` files have no inline comments. **The absence of an error isn't evidence of success**: look for positive proof, like "Reusing configuration cache". | 1.5 h |
 | 5 | 2026-12-01 | Generated users-service (Spring Boot 4.2.0, Java 21) from start.spring.io and joined it to the root build as the first subproject, with every dependency in the version catalog (versions from the Spring Boot BOM). Configured the datasource from env vars: local defaults for the URL and username, **no default for the password**. Added `make run-users` (loads `.env`, runs `bootRun`). The service starts, connects to `users_db` over TCP with a password, and `/actuator/health` shows `db: UP`. Break-tested a missing password and a database outage. | **Auto-configuration** creates beans based on what's on the classpath and which properties are set. Read startup failures from the **innermost** bean in the chain. Spring Boot **silently ignores unknown properties** and leaves **unresolved placeholders as literal text**. A connection pool reuses expensive connections, and its size multiplies with every instance. **Misconfiguration should fail fast; an outage should degrade and self-heal.** Liveness ≠ readiness. | 1.5 h |
 | 6 | 2026-12-02 (journaled 12-03) | Built the first REST endpoint in users-service: `GET /api/v1/info` returns the service name and server time as JSON. Controller → service → record DTO, with a `java.time.Clock` registered as a `@Bean` and injected through constructors. Ran two DI experiments (removed `@Service`; printed from a constructor). Wrote the first unit test, `InfoServiceTest`, with a fixed clock and no Spring. Fixed `make run-users`, which never exported the `.env` variables. Fixed the editor setup (wrong auto-import, VS Code without a JDK) and moved to IntelliJ. | **Dependency injection:** a class declares what it needs in its constructor, and the Spring container creates and wires the beans once at startup. A missing bean **fails startup**. Beans are **singletons shared by every request thread**, so they must be stateless. Inject hidden inputs like time (`Clock`) so tests are deterministic. Constructor injection lets a unit test build the class with `new`. A class's identity is its **fully qualified name**: check auto-imports. When the IDE and the build disagree, **trust the build**. | 1.5 h |
-| 7 | | | | |
+| 7 | 2026-12-04 | Wrote ADR-0001 (split by business capability, database per service, build order) and ADR-0002 (Java 21 Temurin + Gradle Kotlin DSL, every version pinned). Wrote the Week 1 summary and LinkedIn post #1. | A good ADR records the **forces**, honest alternatives (including when they'd be right) and **real downsides**. Only architecturally significant decisions get one. Be honest about context: microservices here are a learning choice; for a real early product I'd start with a **modular monolith**. A shared database between services is a **distributed monolith**. Splitting into services **creates** problems (partial failures, no cross-service transactions, duplicates), and most of this plan exists to solve them. | 1.5 h |
 
-**Week summary:** _(Sunday: 3–5 sentences. What's working, what was hard, what's next.)_
+**Week summary:** The foundation is in place and verified. Postgres runs in Docker Compose with one isolated database and role per service, and isolation is proven by an automated test that checks both directions. A pinned Gradle multi-project build hosts users-service, which connects to its database, reports health, and serves its first endpoint (`GET /api/v1/info`) with a unit test. A Makefile runs everything, and two ADRs record the core decisions. The hardest part was learning Docker, Gradle and Make at once, and debugging their failures, most of which were **silent** (an ignored property, an unexported variable, a literal placeholder). Next: Week 2, Spring core + REST (controller → service → repository layers, DTOs, Bean Validation, global error handling with `ProblemDetail`, profiles, validated configuration).
 
 <!-- Copy this block for each new week:
 
@@ -306,7 +306,7 @@ Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking,
 
 | Week | Topic | Link | Reactions | Comments | What resonated |
 |---|---|---|---|---|---|
-| 1 | | | | | |
+| 1 | Postgres `PUBLIC` defaults broke per-service DB isolation; fixed with `REVOKE ALL` + a two-way negative test | [Post](https://www.linkedin.com/feed/update/urn:li:activity:7534624856030564353/) (2026-12-04) | | | _(fill in after a few days)_ |
 
 ### Post formula
 1. **Hook:** one surprising line or problem ("I wrote zero lines of Java on Day 1 of my Java project. Here's why.")
@@ -318,7 +318,40 @@ Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking,
 Keep it to 150–250 words. Write it from this week's session log and problems table.
 
 ### Week 1 draft
-_(Write on Sunday.)_
+Story: Day 3's isolation gap (Postgres `PUBLIC` defaults). Audience: recruiters and engineers. As the first post of the series, it adds a short introduction **after** the hook (the hook stays first, since LinkedIn shows only 2–3 lines before "see more").
+```text
+I gave every microservice its own database user. It wasn't enough.
+
+I'm building a distributed e-commerce backend from scratch to learn how real production systems are designed: Java 21, Spring Boot, PostgreSQL, Docker, and later Kafka, Redis and Kubernetes. Every week I'll share one thing I built, broke or learned.
+
+Week 1 was the foundation. Here's the bug that taught me the most.
+
+The design: each service (users, products, orders) owns its own database, and each gets its own Postgres user that should only reach that database.
+
+So I tested it. I logged in as the users service and connected to the products database.
+
+It worked.
+
+Why? Every new Postgres database grants CONNECT and TEMPORARY to PUBLIC, a built-in role meaning "every user". Separate users and passwords didn't matter.
+
+No data leaked: reading tables needs a separate grant nobody had. But any service could see another's table names, use its connection slots and create temp tables. The isolation I claimed wasn't real, and it was one careless GRANT away from a leak.
+
+The fix was one line per database:
+
+REVOKE ALL ON DATABASE products_db FROM PUBLIC;
+
+Then I made it an automated test that tries every service user against every database, in both directions. Each user must reach its own database AND be refused by the others. A refusal-only test would also pass if Postgres were down. I broke the isolation on purpose to watch the test fail.
+
+Lessons:
+→ Least privilege is about what the defaults already grant, not just what you grant.
+→ A test you've never seen fail proves nothing.
+
+Next week: Spring core and my first real REST API.
+
+Follow along or check out the code: github.com/sasank-tadepalli/distributed-ecommerce-platform
+
+#Java #SpringBoot #PostgreSQL #Microservices #BackendEngineering
+```
 
 ---
 
@@ -363,4 +396,4 @@ Read alongside the week that uses it, not all up front.
 
 ---
 
-*Last updated: 2026-12-03 · Current: Week 1, Day 6 done → next: Day 7 (ADR-001 service split, ADR-002 Java 21 + Gradle, LinkedIn post #1 + week summary), then Week 2 (Spring core + REST)*
+*Last updated: 2026-12-04 · Current: Week 1 done ✅ (Phase 0 complete) → next: Week 2, Day 1 (Spring core + REST). Post #1 published 2026-12-04; fill in its reactions/comments in the archive.*
