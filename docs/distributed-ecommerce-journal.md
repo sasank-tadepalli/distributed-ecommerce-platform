@@ -200,8 +200,8 @@ Significant decisions also get a full ADR in [docs/adr](adr/).
 
 | Date | Decision | Why | Alternatives considered | ADR |
 |---|---|---|---|---|
-| 2026-11-15 | Build one service deeply first (users), then add the others | Learn Spring, JPA, security and testing before adding network complexity | All services in parallel; modular monolith first | _to write_ |
-| 2026-11-15 | Java 21 + Gradle (Kotlin DSL) | 21 is the most widely used LTS; Gradle is common at large tech companies | Java 25; Maven | _to write_ |
+| 2026-11-15 | Build one service deeply first (users), then add the others | Learn Spring, JPA, security and testing before adding network complexity | All services in parallel; modular monolith first | [0001](adr/0001-split-into-services-with-database-per-service.md) |
+| 2026-11-15 | Java 21 + Gradle (Kotlin DSL) | 21 is the most widely used LTS; Gradle is common at large tech companies | Java 25; Maven | [0002](adr/0002-java-21-and-gradle.md) |
 | 2026-11-15 | Backend only, demoed through Swagger UI + Postman | Focus on backend skills; a frontend can be added later | React storefront from the start | |
 | 2026-11-15 | Architecture diagrams in Mermaid, organized with the C4 model | Renders on GitHub, diffable, no extra tooling | Python `diagrams` library (PNG output) | |
 | 2026-11-16 | Teach Java concepts just-in-time instead of dedicated refresher days | I already know basic Java; concepts stick better when the code needs them | Two days of standalone Java exercises | |
