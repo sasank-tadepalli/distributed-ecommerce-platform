@@ -105,6 +105,20 @@ Bug I hit: the IDE's auto-import picked **Micrometer's** `Clock`, so `Clock.syst
 - `import java.time.Clock;` lets you write `Clock` instead of the full name. It's only a shortcut and loads nothing.
 - **Static import** (`import static org.assertj.core.api.Assertions.assertThat;`) imports a static method, so you can write `assertThat(...)`. Idiomatic in tests; use sparingly elsewhere.
 
+## Checked vs unchecked exceptions
+Java has two kinds of exceptions (Node has nothing like the first):
+
+| | Checked | Unchecked |
+|---|---|---|
+| Extends | `Exception` (not `RuntimeException`) | `RuntimeException` |
+| Compiler | **Forces** you to catch it or declare `throws` | No requirement |
+| Meant for | Recoverable conditions the caller should plan for (I/O, parsing) | Programming errors and most application errors |
+| Examples | `IOException`, `URISyntaxException` | `NullPointerException`, `IllegalArgumentException` |
+
+Bug I hit: `new URI(String)` declares `throws URISyntaxException`, so the code wouldn't compile without handling it, which led to a `try/catch (Exception e)` that swallowed every error as a 400. **`URI.create(String)`** throws an *unchecked* `IllegalArgumentException` instead, so there's nothing to catch.
+
+Modern Java and Spring code mostly uses **unchecked** exceptions. Don't wrap code in `try/catch` just to satisfy the compiler: use the unchecked alternative, or declare `throws` and let a central handler deal with it.
+
 ## Money: never use floating point
 `priceCents / 100.0` gives `699.0` instead of `699.00`. Worse, binary floating point can't represent most decimal fractions exactly (`0.1 + 0.2 != 0.3`). Store money as **integer minor units** (`long` cents) and format with integer math:
 ```java

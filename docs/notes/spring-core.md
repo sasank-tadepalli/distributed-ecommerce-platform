@@ -85,6 +85,46 @@ curl → Tomcat (thread from its pool) → DispatcherServlet → matches @GetMap
 - `@RequestMapping("/api/v1")` on the class + `@GetMapping("/info")` on the method → `GET /api/v1/info`.
 - **Records make good DTOs** (response shapes): immutable, and Jackson serializes their components as JSON fields.
 
+## Layered architecture
+```
+HTTP ─▶ Controller ─▶ Service ─▶ Repository ─▶ storage (a Map in Week 2, Postgres from Week 3)
+```
+| Layer | Its job | Never does |
+|---|---|---|
+| **Controller** | HTTP only: read the request, call the service, choose the status code, return a DTO | Business rules, data access |
+| **Service** | Business rules ("emails are unique", "set `createdAt`"), later transactions | Anything HTTP (status codes, headers) |
+| **Repository** | Store and find data | Business decisions |
+
+- **Dependencies only point downward.** A controller never calls a repository.
+- **Why:** each layer changes independently. In Week 3, the in-memory map is replaced by Postgres, and **only the repository changes**. Each layer can also be tested alone.
+- Express equivalent: `routes/` → `services/` → `db/`.
+
+## Shared state in a singleton must be thread-safe
+"Beans must be stateless" means no **per-request** state. A repository's storage is **deliberately shared** application state, so it must be **thread-safe**:
+```java
+private final Map<UUID, User> users = new ConcurrentHashMap<>();
+```
+- `ConcurrentHashMap`, not `HashMap`: a `HashMap` written by two threads at once can lose entries or corrupt itself.
+- `private final`: nothing else can touch or replace it, and `final` guarantees other threads see the initialized field.
+
+## Interfaces only where there's a reason
+The `UserService` + `UserServiceImpl` habit comes from older Spring, when proxies and mocks **required** interfaces. Today Spring proxies classes and Mockito mocks classes, so an interface with one implementation forever is just extra code. (If the best name you can find is `…Impl`, there's no real abstraction.)
+
+**Rule:** add an interface when there is (or clearly will be) **more than one implementation**, or a boundary you want swappable.
+- `UserService`: **no interface**. One implementation; the logic *is* the class.
+- `UserRepository`: **interface**. The in-memory implementation is replaced by Spring Data JPA in Week 3, and Spring Data repositories are interfaces anyway. `JpaRepository` has the same `save`/`findById` signatures, so **`UserService` won't change**.
+- The implementation (`InMemoryUserRepository`) is **package-private**: nothing outside the package can depend on it by accident.
+
+## Don't catch exceptions you can't handle
+```java
+try { ... } catch (Exception e) { return ResponseEntity.badRequest().build(); }   // ❌
+```
+- It turns **your bugs into the client's fault**: an NPE or a DB outage becomes `400 Bad Request` instead of `500`.
+- It **hides the error**: no log, no stack trace.
+- Spring already returns 400 for real client errors it detects (e.g. `/users/abc` for a `UUID` path variable), before your method runs.
+
+**Rule:** only catch what you can actually handle. Everything else propagates to **one central handler** (`@RestControllerAdvice`, Week 2 Day 4).
+
 ## Conventions used here
 - **API versioning in the path:** `/api/v1/...`. A breaking change becomes `/v2` while old clients keep working.
 - **Package by feature**, not by layer: `users/info/` holds the controller, service and DTO together; `users/config/` holds shared configuration. A feature can be read (or deleted) as one folder.
