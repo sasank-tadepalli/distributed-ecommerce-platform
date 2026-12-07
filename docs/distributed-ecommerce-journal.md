@@ -61,6 +61,14 @@ Status key: ⬜ Not started · 🟡 In progress · ✅ Done · 🔴 Blocked
 
 **Week summary:** The foundation is in place and verified. Postgres runs in Docker Compose with one isolated database and role per service, and isolation is proven by an automated test that checks both directions. A pinned Gradle multi-project build hosts users-service, which connects to its database, reports health, and serves its first endpoint (`GET /api/v1/info`) with a unit test. A Makefile runs everything, and two ADRs record the core decisions. The hardest part was learning Docker, Gradle and Make at once, and debugging their failures, most of which were **silent** (an ignored property, an unexported variable, a literal placeholder). Next: Week 2, Spring core + REST (controller → service → repository layers, DTOs, Bean Validation, global error handling with `ProblemDetail`, profiles, validated configuration).
 
+### Week 2: Spring core + REST
+
+| Day | Date | What I did | What I learned | Time |
+|---|---|---|---|---|
+| 1 | 2026-12-05 → 07 | Built the first real resource: `POST /api/v1/users` (201 + `Location` + body) and `GET /api/v1/users/{id}` (200 or 404), layered as controller → service → repository, with request/response DTO records and an in-memory, thread-safe repository behind a `UserRepository` interface. Review fixes: removed catch-all `try/catch` blocks, fixed a relative `Location` URL, tightened visibility. Re-planned: hybrid data access (JPA in users, `JdbcClient` in products/orders) and the `verify-isolation` rewrite moved to Week 5. | **Layers** keep business rules in one place and let storage change without touching the web layer. **DTOs** protect input (mass assignment) and output (leaks). **Interfaces only where a second implementation is real.** "Stateless beans" means no *per-request* state; *shared* state must be thread-safe. **Only catch exceptions you can handle**: checked exceptions tempt you into swallowing everything. | 1.5 h |
+
+**Week summary:** _(end of the week)_
+
 <!-- Copy this block for each new week:
 
 ### Week N: <Phase / topic>
@@ -162,6 +170,18 @@ One question per session, answered out loud first, corrected, then recorded here
 
 *Follow-up an interviewer might ask:* "Couldn't you just make the method `synchronized`?" → It would remove the race, but every request would wait in line for one lock, so the service would handle one request at a time. It hides a design mistake behind a throughput collapse. Stateless beans need no locking at all.
 
+### Week 2, Day 1: Why shouldn't you use your JPA entity (or internal domain object) directly as the request and response body of a REST API?
+
+*Answer:* because the API is a **contract with clients**, and the entity is an **internal model of the database**. Using one for both causes four problems:
+1. **Input: mass assignment.** If the request body binds to the entity, a client can set fields it should never control (`id`, `status`, `role`), and they get saved. A request DTO only *has* the fields a client may set.
+2. **Output: leaking internals.** Every field on the entity is serialized, including ones like `passwordHash` or internal flags. A response DTO reveals only what you choose.
+3. **Coupling.** The API shape becomes the database schema, so renaming a column or splitting a table breaks clients. With DTOs, internals change freely behind a stable contract.
+4. **JPA-specific surprises.** When Jackson walks an entity's relationships, it can trigger **lazy-loading exceptions**, extra queries (**N+1**), or **infinite recursion** on two-way relationships.
+
+*In this project:* `CreateUserRequest(email, fullName)` in, `UserResponse(id, email, fullName, createdAt)` out, and an internal `User`. I tested mass assignment: POSTing `"id": "000…"` was ignored, because the request has no `id` field and Spring Boot's Jackson ignores unknown fields, so the server generated its own ID. The mapping lives in `UserResponse.from(user)`.
+
+*Follow-up an interviewer might ask:* "Isn't mapping between DTOs and entities a lot of boilerplate?" → Some, but it's simple and explicit, and it's where API decisions are made deliberately. Records keep DTOs to one line each. Mapping libraries (MapStruct) exist for large models, but hand-written `from()` methods are clearer at this size.
+
 <!-- Template:
 ### Day N: <question>
 *Answer:* (core claim → trade-offs → how it applies in this project)
@@ -191,6 +211,8 @@ Every bug, confusing error and "why doesn't this work" moment goes here.
 | 2026-12-02 | VS Code: *"The import java.time cannot be resolved"*, then the Java extension crashed on restart (*"AssertionFailedException: null argument"*). `./gradlew compileJava` succeeded. | (1) **GUI apps don't read `~/.zshrc`**, so VS Code never saw SDKMAN's JDK 21 and the project had no JDK at all. (2) The extension scanned every Java install and tried to run the old Intel-only Java 8 browser plugin, which failed with error 86 and crashed the language server. Found in the extension's log (`…/redhat.java/jdt_ws/.metadata/.log`). | Set `java.configuration.runtimes` to SDKMAN's `current` JDK in `.vscode/settings.json`, deleted the applet plugin with `sudo rm -rf`, cleaned the language server workspace. Moved to IntelliJ, which imports the Gradle toolchain directly. | **When the IDE and the build disagree, trust the build.** The Day 4 "harmless" plugin wasn't harmless to every tool. Read the tool's own log for the real cause. |
 | 2026-12-02 | `make run-users`: *"password authentication failed for user users_svc"* again, with a correct `.env` | A trailing `\` after the echo joined the two recipe lines into `echo "Running users service..." set -a; . ./.env; …`, so **`echo` printed `set -a`** instead of running it. The variables were sourced but **not exported**, so the Gradle and Java processes never got `USERS_DB_PASSWORD`, and Spring sent the literal placeholder. Clue: the first output line, `Running users service... set -a`. | Put the echo on its own recipe line (it needs nothing from the next line). Verified with `make -n run-users`. | `\` joins lines; `;` separates commands. **Read the first line of output, not just the error at the bottom.** Same symptom as Day 5's missing-password test, same cause: the variable never reached the process. |
 | 2026-12-04 | A LinkedIn commenter asked whether every **new** service database starts locked down. Answering it exposed a gap: `make verify-isolation` would **not** catch a new database missing its `REVOKE` | The test loops over **hardcoded** role and database lists. A database added to the init script but not to the test is never checked, and the test still passes. Adding a service means updating two places, and nothing catches forgetting one. | **Planned for Week 5** (rescheduled from Week 2 on 2026-12-05: no new databases arrive before then, and the two-role change in Week 5 requires rewriting the test anyway): discover databases from `pg_database` instead of a hardcoded list, and add a SQL check that fails if `PUBLIC` still has privileges on any service database (an empty ACL counts). | **A test only protects what it knows about.** Derive a test's inputs from the real system, not from a list that has to be kept in sync by hand. Explaining your work publicly is a review: the question found a gap I'd missed. |
+| 2026-12-07 | Code review: both controller methods wrapped everything in `try/catch (Exception e)` → `400 Bad Request` | `new URI(String)` throws a **checked** `URISyntaxException`, so the compiler forced handling it, and the catch-all spread to both methods. The result: every failure (my bugs, a future DB outage) would tell the client *they* made a mistake, and the error would vanish with no log. | Removed both blocks. Built the URI without a checked exception. Errors now propagate, to be handled centrally by `@RestControllerAdvice` (Week 2, Day 4). | **Only catch what you can handle.** A client error is 4xx; a server failure is 5xx and must be logged. Spring already returns 400 for invalid path variables before the method runs. |
+| 2026-12-07 | `Location` header pointed at the wrong URL: `/api/v1/api/v1/users/<id>` | `new URI("api/v1/users/" + id)` had **no leading slash**, so it's a *relative* reference, and clients resolve it against the request URL `/api/v1/users` | `ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}").buildAndExpand(id).toUri()` → an absolute `http://localhost:8080/api/v1/users/<id>` | Check headers with `curl -i`, not just the body. Build URLs from the request instead of concatenating strings. |
 | | | | | |
 
 ---
@@ -231,6 +253,10 @@ Significant decisions also get a full ADR in [docs/adr](adr/).
 | 2026-12-02 | IntelliJ IDEA as the main editor | Imports Gradle builds (including toolchains) through Gradle itself, so editor setup problems are rare; the standard for Spring work | VS Code with the Java extension pack | |
 | 2026-12-05 | Hybrid data access: Spring Data JPA in users-service; `JdbcClient` in products and orders | CRUD-heavy users-service benefits from JPA and teaches the most common Spring stack; the locking, conditional updates and outbox in products/orders are clearer with explicit SQL, and my company is moving to `JdbcTemplate` | JPA everywhere (the original plan); `JdbcClient` everywhere | _ADR-0003, to write_ |
 | 2026-12-05 | Move the `verify-isolation` rewrite from Week 2 to Week 5 | No new databases arrive before then, and the two-role model in Week 5 requires rewriting the test anyway, so do it once | Doing it now and again in Week 5 | |
+| 2026-12-05 | Separate `*Request` / `*Response` DTO records; an internal `User` model | Mass-assignment protection on input, no leaks on output, an API contract independent of storage | Exposing the model directly; one `UserDto` for both directions | |
+| 2026-12-05 | Interface for `UserRepository` only, not for `UserService` | The repository gets a real second implementation (Spring Data JPA in Week 3); the service has one implementation forever | `UserService` + `UserServiceImpl` for every class | |
+| 2026-12-05 | Flat feature packages (no `dto/`/`model/` subpackages); DTOs named by role, not `…Dto` | Java has no subpackage visibility, so subpackages force everything `public`; suffixes keep a flat folder readable | Layered subpackages per feature | |
+| 2026-12-05 | One `fullName` field, not first/last | Many real names don't fit first/last; split only if a provider requires it | `firstName` + `lastName` | |
 | | | | | |
 
 ---
@@ -297,6 +323,14 @@ One-line definitions as a quick index. Full explanations are in [docs/notes](not
 | Transitive dependency | A library pulled in by another dependency, not declared directly. | Micrometer, via the Actuator starter | 1 |
 | Unit test | Tests one class in isolation, with no framework, DB or network; runs in milliseconds. JUnit 5 runs it, AssertJ asserts. | `InfoServiceTest` | 1 |
 | `Clock.fixed` | A clock that always returns the same instant, for deterministic tests. | `InfoServiceTest` | 1 |
+| Layered architecture | Controller (HTTP) → service (business rules) → repository (data). Dependencies point downward only. | users feature | 2 |
+| Mass assignment | A client setting fields it shouldn't (`id`, `role`) because the request binds straight to an internal object. Prevented by request DTOs. | `CreateUserRequest` | 2 |
+| `ResponseEntity` | Lets a controller set the status code and headers, not just the body. | 201 + `Location`, 404 | 2 |
+| `Location` header | Points at a newly created resource; sent with 201 Created. | `POST /api/v1/users` | 2 |
+| DAO vs repository | DAO = table-oriented data access; repository = a collection of domain objects. Spring uses repositories. | `UserRepository` | 2 |
+| Checked vs unchecked exception | Checked (`extends Exception`) must be caught or declared; unchecked (`extends RuntimeException`) needn't be. Modern Spring code mostly uses unchecked. | `new URI` vs `URI.create` | 2 |
+| `ConcurrentHashMap` | A thread-safe map for state shared by many request threads. | `InMemoryUserRepository` | 2 |
+| `JdbcClient` | Spring's fluent API over `JdbcTemplate` for explicit SQL. | products and orders (Weeks 6+) | 2 |
 | | | | |
 
 Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking, cache-aside, idempotency, transactional outbox, circuit breaker, consumer groups, DLQ, RED metrics, distributed tracing, saga, CQRS.
@@ -399,4 +433,4 @@ Read alongside the week that uses it, not all up front.
 
 ---
 
-*Last updated: 2026-12-04 · Current: Week 1 done ✅ (Phase 0 complete) → next: Week 2, Day 1 (Spring core + REST; the `verify-isolation` rewrite moved to Week 5). Post #1 published 2026-12-04; fill in its reactions/comments in the archive.*
+*Last updated: 2026-12-07 · Current: Week 2, Day 1 done → next: Week 2, Day 2 (ADR-0003 hybrid data access in Q&A, then the next REST step). Post #1 published 2026-12-04; fill in its reactions/comments in the archive.*
