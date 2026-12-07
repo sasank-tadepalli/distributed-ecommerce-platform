@@ -12,6 +12,7 @@ Decisions made:
 - **I write the code myself**, with an AI mentor (Claude) explaining concepts, setting small tasks and reviewing the code.
 - **Backend only**, demoed through Swagger UI and Postman. A frontend can be an extension later.
 - **Java 21 + Gradle (Kotlin DSL)**, using the latest stable Spring Boot from start.spring.io.
+- **Hybrid data access:** Spring Data JPA in users-service, `JdbcClient` (explicit SQL) in products and orders. See [data access per service](#data-access-per-service-hybrid).
 
 Realistic timeline: **MVP in about 16 weeks** (mid-March 2027), with extensions after that. Missed days are expected. Each week has a buffer slot on Sunday.
 
@@ -97,23 +98,23 @@ There are no standalone Java lessons. Each concept is explained the first time t
 Java itself has no dedicated sessions; see [Java concepts, taught when needed](#java-concepts-taught-when-needed).
 
 ### Phase 1: Users & Auth Service, done properly (Weeks 2–5)
-- **Week 2: Spring core + REST.** IoC/DI and beans (compared to Node's `require`), controller → service → repository layers, DTOs vs entities, Bean Validation, global error handling with `@RestControllerAdvice` returning RFC 7807 `ProblemDetail`, profiles (`application-local.yml`), and **validated configuration** (`@ConfigurationProperties` + `@Validated`, so a missing `USERS_DB_PASSWORD` fails with a clear message instead of "password authentication failed").
-  - **Short infra task first: make `verify-isolation` discover databases.** Today it loops over hardcoded role and database lists, so a new service database that isn't added to the test is never checked, and the test still passes. Fix: query `pg_database` for every `*_db` database (and derive the role from the name), plus a SQL check that fails if `PUBLIC` still has privileges on any service database (an empty ACL counts, since it means defaults apply). Found through a question on LinkedIn post #1.
-- **Week 3: Database design + JPA + Flyway.** Design the users schema on paper first (I review it), then Flyway `V1__init.sql`, JPA entities, relationships, the N+1 problem, transactions (`@Transactional`, propagation), UUID primary keys. Integration tests with **Testcontainers** against real Postgres.
+- **Week 2: Spring core + REST.** IoC/DI and beans (compared to Node's `require`), controller → service → repository layers, DTOs vs entities, Bean Validation, global error handling with `@RestControllerAdvice` returning RFC 7807 `ProblemDetail`, profiles (`application-local.yml`), and **validated configuration** (`@ConfigurationProperties` + `@Validated`, so a missing `USERS_DB_PASSWORD` fails with a clear message instead of "password authentication failed"). Week 2 keeps data in memory, so only the repository changes in Week 3.
+- **Week 3: Database design + JPA + Flyway.** Design the users schema on paper first (I review it), then Flyway `V1__init.sql`, JPA entities, relationships, the N+1 problem, transactions (`@Transactional`, propagation), UUID primary keys. Integration tests with **Testcontainers** against real Postgres. users-service uses **Spring Data JPA** (see [data access per service](#data-access-per-service-hybrid)).
 - **Week 4: Security + RBAC.** Spring Security filter chain, BCrypt/Argon2 password hashing, JWT **signed with RS256** (a private key in users-service; other services verify with the public key from a **JWKS endpoint**, so they never need to call users-service), access and refresh tokens with refresh rotation, roles and permissions, `@PreAuthorize`, ownership checks.
 - **Week 5: Auditing + polish.** JPA auditing (`created_by/at`, `updated_by/at`), an `audit_log` table written in the same transaction, correlation IDs in logs, OpenAPI/Swagger, Dockerfile (multi-stage, non-root user), and running users-service inside compose.
+  - **Rewrite `verify-isolation` for the two-role model, and make it discover databases.** Today it loops over hardcoded role and database lists, so a new service database that isn't added to the test is never checked, and the test still passes. The two-role change breaks the `${db%_db}_svc` naming rule anyway, so rewrite it once: discover service databases from `pg_database` (watch what the query returns before trusting it), derive the expected roles, keep the two-way connection checks, add a SQL check that fails if `PUBLIC` still has privileges on any service database (a `NULL` ACL counts, since it means defaults apply), and make sure it fails when Postgres is down. Found through a question on LinkedIn post #1.
 - ✅ Milestone: register/login/refresh/me/admin endpoints, RBAC enforced, every change audited, tests green.
 
 ### Phase 2: Products & Inventory Service (Weeks 6–8)
-- Week 6: Catalog schema (categories, products, SKUs/variants, prices, images), pagination and sorting, filtering, ETags. Add Redis and a **cache-aside** pattern for product reads.
-- Week 7: Inventory as a separate table with a `version` column. **Optimistic locking** (`@Version`) vs pessimistic locking (`SELECT … FOR UPDATE`). Write a concurrency test where 100 threads buy the last item and nothing oversells.
-- Week 8: Validate JWTs from users-service through JWKS (the first cross-service trust). `CATALOG_MANAGER` permissions. Auditing reused here.
+- Week 6: Catalog schema (categories, products, SKUs/variants, prices, images), pagination and sorting, filtering, ETags. Data access with **`JdbcClient`** (explicit SQL, a `RowMapper` per table, keyset/offset pagination written by hand); compare with users-service's JPA. Add Redis and a **cache-aside** pattern for product reads.
+- Week 7: Inventory as a separate table with a `version` column. **Optimistic locking written by hand** (`UPDATE … SET …, version = version + 1 WHERE id = ? AND version = ?`, then check the updated row count; this is what JPA's `@Version` does for you) vs pessimistic locking (`SELECT … FOR UPDATE`) vs a single **conditional update** (`UPDATE inventory SET reserved = reserved + ? WHERE sku_id = ? AND on_hand - reserved >= ?`). Write a concurrency test where 100 threads buy the last item and nothing oversells, and compare the three approaches.
+- Week 8: Validate JWTs from users-service through JWKS (the first cross-service trust). `CATALOG_MANAGER` permissions. Auditing reused here (audit columns set explicitly in SQL, since there's no JPA auditing).
 - ✅ Milestone: catalog + inventory with oversell protection proven by a test.
 
 ### Phase 3: Orders Service, where it becomes distributed (Weeks 9–11)
-- Week 9: Cart (kept in Redis, with a TTL), the order schema, a **price snapshot** on order lines, and the order **state machine** (PENDING → RESERVED → PAID → SHIPPED → DELIVERED / CANCELLED).
+- Week 9: Cart (kept in Redis, with a TTL), the order schema (with **`JdbcClient`**, like products-service), a **price snapshot** on order lines, and the order **state machine** (PENDING → RESERVED → PAID → SHIPPED → DELIVERED / CANCELLED).
 - Week 10: Synchronous call to products-service to reserve stock (Spring `RestClient`), timeouts, **Resilience4j** retry with backoff and jitter plus a circuit breaker, and **idempotency keys** on `POST /orders`.
-- Week 11: **Transactional outbox** table (`outbox_events`) and what to do when stock is reserved but the order fails, using compensation.
+- Week 11: **Transactional outbox** table (`outbox_events`), written with plain SQL inside the same `@Transactional` method as the order insert, and what to do when stock is reserved but the order fails, using compensation. The relay polls with `SELECT … FOR UPDATE SKIP LOCKED`, so several relay instances never publish the same event.
 - ✅ Milestone: checkout works end to end across 3 services, survives a service restart, and creates no duplicate orders.
 
 ### Phase 4: Gateway + events (Weeks 12–13)
@@ -122,7 +123,7 @@ Java itself has no dedicated sessions; see [Java concepts, taught when needed](#
 - ✅ Milestone: event-driven flow; take notification-service down and bring it back, and it catches up with no lost events.
 
 ### Phase 5: MVP hardening (Weeks 14–16)
-- Week 14: **GitHub Actions CI** (build, test, Testcontainers, Docker image build), status badge in the README.
+- Week 14: **GitHub Actions CI** (build, test, Testcontainers, Docker image build), status badge in the README. Run `make verify-isolation` in CI against a fresh Postgres (needs the Week 5 rewrite).
 - Week 15: **Observability basics**: Micrometer → Prometheus → Grafana RED dashboard, structured JSON logs, **OpenTelemetry** traces across gateway → orders → products → Kafka → notifications, viewed in Jaeger/Tempo.
 - Week 16: **k6 load test** (p95/p99 latency, finding the bottleneck), README with an architecture diagram, a 2-minute demo video, and the resume bullet.
 - 🎯 **MVP complete.**
@@ -150,6 +151,16 @@ Shared conventions (written down in `docs/db/conventions.md`):
 - Soft delete (`deleted_at`) for business entities. Hard delete only for tokens.
 - All schema changes go through **Flyway** migrations. Nothing is edited by hand, ever.
 - Names are snake_case and plural. Every foreign key has an index. Business rules are also enforced with CHECK constraints.
+
+### Data access per service (hybrid)
+Each service chooses its own data access, since services share contracts, not implementations ([ADR-0001](../adr/0001-split-into-services-with-database-per-service.md)). Decided 2026-12-05; to be recorded as ADR-0003.
+
+| Service | Data access | Why |
+|---|---|---|
+| users-service | **Spring Data JPA** (Hibernate) | Mostly CRUD, so JPA saves boilerplate. It's the most common choice in Spring Boot shops, and teaches the classic interview topics: N+1, lazy loading, the persistence context, `@Transactional` |
+| products-service, orders-service | **`JdbcClient`** (Spring's fluent API over `JdbcTemplate`) | The SQL-heavy parts: inventory locking, conditional updates, the outbox, `SKIP LOCKED`. Explicit SQL makes concurrency visible instead of hiding it behind annotations, and matches the move to `JdbcTemplate` at my company |
+
+Both use **Flyway** for the schema and Spring's `@Transactional` for transactions. Trade-off: two data-access styles to learn, and the JDBC services write their own row mapping and audit columns.
 
 **users_db**
 - `users` (id, email UNIQUE citext, password_hash, full_name, phone, status [ACTIVE/LOCKED/DISABLED], email_verified_at, failed_login_count, last_login_at, audit cols)
@@ -182,7 +193,7 @@ Shared conventions (written down in `docs/db/conventions.md`):
 - Admin endpoints exist to grant and revoke roles, and every grant or revoke is audited.
 
 **Auditing (two layers)**
-1. **Row-level columns** filled automatically by Spring Data JPA auditing (`@CreatedBy` etc., with `AuditorAware` reading the JWT subject).
+1. **Row-level columns**: filled automatically by Spring Data JPA auditing in users-service (`@CreatedBy` etc., with `AuditorAware` reading the JWT subject), and set explicitly in the SQL of the `JdbcClient` services (products, orders).
 2. **An `audit_log` table in each service DB** (id, actor_id, actor_roles, action, entity_type, entity_id, before JSONB, after JSONB, ip, user_agent, trace_id, at). It is written **in the same transaction** as the change, so an audit entry can never be lost. It is append-only: each service gets **two DB roles**, a migration role (owner, used only by Flyway) and an app role (not the owner) that is granted only INSERT/SELECT on `audit_log`, with no UPDATE or DELETE. Two roles are needed because a table's owner always holds every privilege on it, so revoking from the owner doesn't stick.
 3. Later (E3+), stream the audit logs to a central store through Kafka.
 
