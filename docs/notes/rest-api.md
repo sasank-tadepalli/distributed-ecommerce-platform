@@ -62,5 +62,44 @@ return userService.findById(id)
 
 ⚠️ **Bug I hit:** `new URI("api/v1/users/" + id)`, with **no leading slash**, is a *relative* reference. Resolved against `/api/v1/users`, it becomes `/api/v1/api/v1/users/<id>`. Build the URL from the current request instead.
 
+## Input validation (Bean Validation)
+**Jakarta Bean Validation** declares rules as annotations on the request DTO, and **Hibernate Validator** implements them (it comes with `spring-boot-starter-validation`). It's like `zod`/`joi` in Node, but the rules live on the record itself:
+```java
+public record CreateUserRequest(
+        @NotBlank @Email @Size(max = 254) String email,
+        @NotBlank @Size(max = 100) String fullName
+) { }
+
+public ResponseEntity<UserResponse> create(@Valid @RequestBody CreateUserRequest request) { … }
+```
+- ⚠️ **The annotations do nothing without `@Valid`** on the parameter. With it, a failure throws `MethodArgumentNotValidException` **before the method runs**, and the client gets a 400.
+- Import from `jakarta.validation`, not the old `javax.validation` (Spring Boot 3+).
+
+| Annotation | Rejects | Use for |
+|---|---|---|
+| `@NotNull` | `null` | Non-strings (UUIDs, numbers, objects) |
+| `@NotEmpty` | `null`, `""`, empty collections | Collections |
+| `@NotBlank` | `null`, `""`, `"   "` | **Almost all text** |
+| `@Size(min, max)` | Wrong **length** | Strings, collections |
+| `@Min` / `@Max` / `@Positive` | Wrong **numeric value** | Numbers |
+| `@Email` | Malformed email (lenient: `a@b` passes) | A sanity check, not a real verification |
+
+⚠️ **Bug I hit:** `@Max(100)` on `fullName`. `@Max` checks a numeric *value*; on a `String`, Hibernate Validator tries to parse it as a number, so normal names are rejected. It compiled fine, because the compiler doesn't check which constraint fits which type. Use `@Size` for length, and test every rule with one passing and one failing request.
+
+**The default 400 body hides the details** (`server.error.include-binding-errors=never`): it says "Bad Request" but not which field failed. It's a safe default, so errors don't leak internals. The details only appear in the server's `WARN` log. Fixed with `@RestControllerAdvice` + `ProblemDetail` (Week 2, Day 4).
+
+**Validation ≠ normalization.** Validation accepts or rejects; normalization (trimming, lowercasing an email) *changes* data. It's a domain decision, so it goes in the service, and it must run before a uniqueness check.
+
+### Where validation belongs
+| Layer | Checks | Example |
+|---|---|---|
+| Controller | **Shape** of client input; stateless, fails fast | `@NotBlank`, `@Email`, `@Size` |
+| Service | **Business rules** needing state or context; doesn't trust its caller (could be a Kafka consumer) | "Email already registered", "can't cancel a shipped order" |
+| Database | **Invariants**; the only layer safe under concurrency | `NOT NULL`, `UNIQUE`, `CHECK`, foreign keys |
+
+A service-level "SELECT, then INSERT" uniqueness check is a **check-then-act race**: two concurrent requests can both see "not found" and both insert. The `UNIQUE` constraint is the real guarantee; map its violation to **409 Conflict**.
+
+> 🎯 **Interview:** "Where should validation happen?" → In every layer, each checking something different: shape at the edge, business rules in the service, invariants in the database. Only the database is safe under concurrency.
+
 ## Modeling names
 Use one **`fullName`** field, not `firstName` + `lastName`. Many names don't fit that shape (single names, family name first, two family names, particles like *van der*). See "Falsehoods programmers believe about names". Split only for a real requirement (a payment or shipping provider demands it), and then use `givenName` / `familyName`. For greetings, add an optional `preferredName` instead of parsing.

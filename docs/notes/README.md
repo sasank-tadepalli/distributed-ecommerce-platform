@@ -14,7 +14,7 @@ The [journal](../distributed-ecommerce-journal.md) records *when* I learned thin
 | [postgres.md](postgres.md) | Roles, ownership, least privilege, `PUBLIC` default privileges, reading ACLs, `psql` variables | Week 1, Days 2–3 |
 | [spring-boot.md](spring-boot.md) | Starters, auto-configuration, the BOM, reading startup failures, `application.yaml`, placeholders, where config lives, HikariCP, Actuator health, liveness vs readiness | Week 1, Day 5 |
 | [spring-core.md](spring-core.md) | IoC/DI, component scanning, stereotypes, `@Bean`, constructor injection, stateless singletons, request lifecycle, layers, thread-safe shared state, when to use interfaces, not swallowing exceptions | Week 1, Day 6 |
-| [rest-api.md](rest-api.md) | DTOs vs domain model, mass assignment, DTO naming and nesting, package layout, status codes, `ResponseEntity`, `Location`, modeling names | Week 2, Day 1 |
+| [rest-api.md](rest-api.md) | DTOs vs domain model, mass assignment, DTO naming and nesting, package layout, status codes, `ResponseEntity`, `Location`, Bean Validation, where validation belongs, modeling names | Week 2, Day 1 |
 | [data-access.md](data-access.md) | DAO vs repository, JPA vs `JdbcTemplate`/`JdbcClient`, the hybrid choice | Week 2, Day 1 |
 | [testing.md](testing.md) | JUnit 5, AssertJ, unit tests without Spring, controlling time with `Clock`, running tests | Week 1, Day 6 |
 | [gradle.md](gradle.md) | Multi-project builds, phases, wrapper, toolchains + foojay, version catalog, `apply false`, `gradle.properties` | Week 1, Day 4 |
