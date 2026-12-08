@@ -103,6 +103,8 @@ Java itself has no dedicated sessions; see [Java concepts, taught when needed](#
 - **Week 4: Security + RBAC.** Spring Security filter chain, BCrypt/Argon2 password hashing, JWT **signed with RS256** (a private key in users-service; other services verify with the public key from a **JWKS endpoint**, so they never need to call users-service), access and refresh tokens with refresh rotation, roles and permissions, `@PreAuthorize`, ownership checks.
 - **Week 5: Auditing + polish.** JPA auditing (`created_by/at`, `updated_by/at`), an `audit_log` table written in the same transaction, correlation IDs in logs, OpenAPI/Swagger, Dockerfile (multi-stage, non-root user), and running users-service inside compose.
   - **Rewrite `verify-isolation` for the two-role model, and make it discover databases.** Today it loops over hardcoded role and database lists, so a new service database that isn't added to the test is never checked, and the test still passes. The two-role change breaks the `${db%_db}_svc` naming rule anyway, so rewrite it once: discover service databases from `pg_database` (watch what the query returns before trusting it), derive the expected roles, keep the two-way connection checks, add a SQL check that fails if `PUBLIC` still has privileges on any service database (a `NULL` ACL counts, since it means defaults apply), and make sure it fails when Postgres is down. Found through a question on LinkedIn post #1.
+  - **Check the schema level too.** In every service database, fail if `PUBLIC` or the app role has `CREATE` on the `public` schema (`has_schema_privilege`). Postgres 15+ no longer grants this to `PUBLIC` in new databases, but clusters upgraded with `pg_upgrade` or restored from older dumps keep the old grant, so the test should prove it rather than rely on the version. Only the migration role should be able to create tables. Suggested in a LinkedIn comment on post #1.
+  - **Cap connections per service** (the noisy-neighbor problem): `ALTER ROLE <role> CONNECTION LIMIT n` for each service role in the init script, and an explicit `spring.datasource.hikari.maximum-pool-size`, sized so that instances × pool size, summed over all services, fits under `max_connections`. Extend `verify-isolation` to fail if a service role has no limit (`rolconnlimit = -1` in `pg_roles`). Suggested in a LinkedIn comment on post #1.
 - ✅ Milestone: register/login/refresh/me/admin endpoints, RBAC enforced, every change audited, tests green.
 
 ### Phase 2: Products & Inventory Service (Weeks 6–8)
@@ -125,7 +127,7 @@ Java itself has no dedicated sessions; see [Java concepts, taught when needed](#
 ### Phase 5: MVP hardening (Weeks 14–16)
 - Week 14: **GitHub Actions CI** (build, test, Testcontainers, Docker image build), status badge in the README. Run `make verify-isolation` in CI against a fresh Postgres (needs the Week 5 rewrite).
 - Week 15: **Observability basics**: Micrometer → Prometheus → Grafana RED dashboard, structured JSON logs, **OpenTelemetry** traces across gateway → orders → products → Kafka → notifications, viewed in Jaeger/Tempo.
-- Week 16: **k6 load test** (p95/p99 latency, finding the bottleneck), README with an architecture diagram, a 2-minute demo video, and the resume bullet.
+- Week 16: **k6 load test** (p95/p99 latency, finding the bottleneck; flood one service and check that it hits its own connection cap without starving the others), README with an architecture diagram, a 2-minute demo video, and the resume bullet.
 - 🎯 **MVP complete.**
 
 ### Extensions after the MVP (each about 2–4 weeks, in any order)
@@ -133,7 +135,7 @@ Java itself has no dedicated sessions; see [Java concepts, taught when needed](#
 |---|---|
 | E1 Payments (Stripe test mode) | **Saga** (orchestration vs choreography), webhooks, exactly-once-ish semantics, reconciliation |
 | E2 Search (Elasticsearch/OpenSearch) | **CQRS**, Kafka-fed read model, eventual consistency, relevance and facets |
-| E3 Cloud deploy (AWS: ECS Fargate or EKS, RDS, ElastiCache, MSK, with Terraform) | VPC, IAM least privilege, IaC, managed vs self-hosted, cost control |
+| E3 Cloud deploy (AWS: ECS Fargate or EKS, RDS, ElastiCache, MSK, with Terraform) | VPC, IAM least privilege, IaC, managed vs self-hosted, cost control, **configuration drift detection**: run the `verify-isolation` privilege checks on a schedule against the deployed databases, so a database or grant added by hand outside the init script and migrations is caught (suggested in a LinkedIn comment on post #1) |
 | E4 Kubernetes | Deployments, HPA, probes, ConfigMaps/Secrets, Helm |
 | E5 Reviews/ratings, wishlist, coupons/promotions | Adding features without touching other services, because the design is extensible |
 | E6 Shipping/fulfillment service | Another saga participant, external API simulation |
