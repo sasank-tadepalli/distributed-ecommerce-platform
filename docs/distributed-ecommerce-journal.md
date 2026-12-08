@@ -66,6 +66,7 @@ Status key: ⬜ Not started · 🟡 In progress · ✅ Done · 🔴 Blocked
 | Day | Date | What I did | What I learned | Time |
 |---|---|---|---|---|
 | 1 | 2026-12-05 → 07 | Built the first real resource: `POST /api/v1/users` (201 + `Location` + body) and `GET /api/v1/users/{id}` (200 or 404), layered as controller → service → repository, with request/response DTO records and an in-memory, thread-safe repository behind a `UserRepository` interface. Review fixes: removed catch-all `try/catch` blocks, fixed a relative `Location` URL, tightened visibility. Re-planned: hybrid data access (JPA in users, `JdbcClient` in products/orders) and the `verify-isolation` rewrite moved to Week 5. | **Layers** keep business rules in one place and let storage change without touching the web layer. **DTOs** protect input (mass assignment) and output (leaks). **Interfaces only where a second implementation is real.** "Stateless beans" means no *per-request* state; *shared* state must be thread-safe. **Only catch exceptions you can handle**: checked exceptions tempt you into swallowing everything. | 1.5 h |
+| 2 | 2026-12-08 | Recorded the hybrid data-access decision as [ADR-0003](adr/0003-hybrid-data-access.md) (Q&A). Added Bean Validation to `POST /api/v1/users`: `email` (not blank, email format, max 254) and `fullName` (not blank, max 100), enabled with `@Valid`. Tested with curl: 4 bad requests → 400, 1 good → 201. | **Annotations do nothing without `@Valid`**; with it, bad input is rejected before the controller method runs. `@NotNull` < `@NotEmpty` < `@NotBlank`. `@Size` is for length, `@Min`/`@Max` for numeric values. The default 400 body hides which field failed (a safe default); **the server knows, the client doesn't** until global error handling (Day 4). Validation accepts or rejects; normalization changes data and belongs in the service. | 1 h |
 
 **Week summary:** _(end of the week)_
 
@@ -182,6 +183,19 @@ One question per session, answered out loud first, corrected, then recorded here
 
 *Follow-up an interviewer might ask:* "Isn't mapping between DTOs and entities a lot of boilerplate?" → Some, but it's simple and explicit, and it's where API decisions are made deliberately. Records keep DTOs to one line each. Mapping libraries (MapStruct) exist for large models, but hand-written `from()` methods are clearer at this size.
 
+### Week 2, Day 2: In a layered service, where should validation happen: the controller, the service, or the database? Why might you need it in more than one place?
+
+*Answer:* in all three, and each layer checks something **different**:
+1. **Controller: shape.** Bean Validation checks the client's input (required fields, formats, lengths), so bad requests fail fast with a 400 before any work is done.
+2. **Service: meaning.** Business rules that need state or context (e.g. "an order can't be cancelled after it ships"). The service doesn't assume its caller already validated input, because it may be called by a Kafka consumer or a scheduled job instead of the controller.
+3. **Database: invariants.** `NOT NULL`, `UNIQUE`, `CHECK` and foreign keys. It's the only layer that's **safe under concurrency**.
+
+Why the database is the real guarantee: a service-level "SELECT, then INSERT" uniqueness check is a **check-then-act race**. Two requests with the same email can both see "no user" and both insert. The service check still gives a friendly error in the common case; the `UNIQUE` constraint catches the race, and its violation is mapped to a **409 Conflict**.
+
+*In this project:* `@NotBlank @Email @Size(max = 254)` on `CreateUserRequest.email` with `@Valid` on the controller; a duplicate-email check in the service and a `UNIQUE` constraint (Week 3).
+
+*Follow-up an interviewer might ask:* "Isn't checking in three places duplication?" → Only if the *same* rule is repeated. Cheap, stateless rules go at the edge; rules needing state go in the service; the database guards what must never be violated, even by a bug or a race. The same idea prevents overselling inventory in Week 7.
+
 <!-- Template:
 ### Day N: <question>
 *Answer:* (core claim → trade-offs → how it applies in this project)
@@ -213,6 +227,7 @@ Every bug, confusing error and "why doesn't this work" moment goes here.
 | 2026-12-04 | A LinkedIn commenter asked whether every **new** service database starts locked down. Answering it exposed a gap: `make verify-isolation` would **not** catch a new database missing its `REVOKE` | The test loops over **hardcoded** role and database lists. A database added to the init script but not to the test is never checked, and the test still passes. Adding a service means updating two places, and nothing catches forgetting one. | **Planned for Week 5** (rescheduled from Week 2 on 2026-12-05: no new databases arrive before then, and the two-role change in Week 5 requires rewriting the test anyway): discover databases from `pg_database` instead of a hardcoded list, and add a SQL check that fails if `PUBLIC` still has privileges on any service database (an empty ACL counts). | **A test only protects what it knows about.** Derive a test's inputs from the real system, not from a list that has to be kept in sync by hand. Explaining your work publicly is a review: the question found a gap I'd missed. |
 | 2026-12-07 | Code review: both controller methods wrapped everything in `try/catch (Exception e)` → `400 Bad Request` | `new URI(String)` throws a **checked** `URISyntaxException`, so the compiler forced handling it, and the catch-all spread to both methods. The result: every failure (my bugs, a future DB outage) would tell the client *they* made a mistake, and the error would vanish with no log. | Removed both blocks. Built the URI without a checked exception. Errors now propagate, to be handled centrally by `@RestControllerAdvice` (Week 2, Day 4). | **Only catch what you can handle.** A client error is 4xx; a server failure is 5xx and must be logged. Spring already returns 400 for invalid path variables before the method runs. |
 | 2026-12-07 | `Location` header pointed at the wrong URL: `/api/v1/api/v1/users/<id>` | `new URI("api/v1/users/" + id)` had **no leading slash**, so it's a *relative* reference, and clients resolve it against the request URL `/api/v1/users` | `ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}").buildAndExpand(id).toUri()` → an absolute `http://localhost:8080/api/v1/users/<id>` | Check headers with `curl -i`, not just the body. Build URLs from the request instead of concatenating strings. |
+| 2026-12-08 | `fullName` length limit didn't work as expected with `@Max(100)` | `@Max` checks a **numeric value**, not a length. On a `String`, Hibernate Validator tries to parse it as a number, so a normal name doesn't parse and is rejected. The compiler doesn't check which constraint fits which type, so there was no error until runtime. | `@Size(max = 100)` | `@Size` = length (strings, collections); `@Min`/`@Max` = numeric values. Constraint mistakes compile fine, so test each rule with a request that should pass **and** one that should fail. |
 | | | | | |
 
 ---
@@ -257,6 +272,8 @@ Significant decisions also get a full ADR in [docs/adr](adr/).
 | 2026-12-05 | Interface for `UserRepository` only, not for `UserService` | The repository gets a real second implementation (Spring Data JPA in Week 3); the service has one implementation forever | `UserService` + `UserServiceImpl` for every class | |
 | 2026-12-05 | Flat feature packages (no `dto/`/`model/` subpackages); DTOs named by role, not `…Dto` | Java has no subpackage visibility, so subpackages force everything `public`; suffixes keep a flat folder readable | Layered subpackages per feature | |
 | 2026-12-05 | One `fullName` field, not first/last | Many real names don't fit first/last; split only if a provider requires it | `firstName` + `lastName` | |
+| 2026-12-08 | Validate input shape at the edge with Bean Validation on request DTOs (`@Valid`); limits: email ≤ 254, `fullName` ≤ 100 | Bad requests fail fast with a 400 before reaching the service; 254 is the longest address the email standards allow | Manual `if` checks in the controller or service; no limits | |
+| 2026-12-08 | Normalization (trimming, lowercasing email) goes in the service, not in annotations | Validation only accepts or rejects; normalization changes data and is a domain rule that must run before the uniqueness check | Annotations or a custom deserializer | |
 | | | | | |
 
 ---
@@ -331,6 +348,10 @@ One-line definitions as a quick index. Full explanations are in [docs/notes](not
 | Checked vs unchecked exception | Checked (`extends Exception`) must be caught or declared; unchecked (`extends RuntimeException`) needn't be. Modern Spring code mostly uses unchecked. | `new URI` vs `URI.create` | 2 |
 | `ConcurrentHashMap` | A thread-safe map for state shared by many request threads. | `InMemoryUserRepository` | 2 |
 | `JdbcClient` | Spring's fluent API over `JdbcTemplate` for explicit SQL. | products and orders (Weeks 6+) | 2 |
+| Bean Validation | The Jakarta standard for declaring rules as annotations on fields (`@NotBlank`, `@Email`, `@Size`); Hibernate Validator implements it. Like `zod`, but on the record itself. | `CreateUserRequest` | 2 |
+| `@Valid` | Triggers validation of a parameter. Without it, constraint annotations do nothing. Failure → `MethodArgumentNotValidException` → 400. | `create(@Valid @RequestBody …)` | 2 |
+| `@NotNull` / `@NotEmpty` / `@NotBlank` | Reject `null` / also `""` (and empty collections) / also whitespace-only strings. `@NotBlank` for text. | `email`, `fullName` | 2 |
+| Check-then-act race | Checking a condition, then acting on it, when another request can change it in between. Only an atomic DB constraint or lock is safe. | Duplicate email (Week 3), overselling (Week 7) | 2 |
 | | | | |
 
 Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking, cache-aside, idempotency, transactional outbox, circuit breaker, consumer groups, DLQ, RED metrics, distributed tracing, saga, CQRS.
@@ -433,4 +454,4 @@ Read alongside the week that uses it, not all up front.
 
 ---
 
-*Last updated: 2026-12-07 · Current: Week 2, Day 1 done → next: Week 2, Day 2 (ADR-0003 hybrid data access in Q&A, then the next REST step). Post #1 published 2026-12-04; fill in its reactions/comments in the archive.*
+*Last updated: 2026-12-08 · Current: Week 2, Day 2 done → next: Week 2, Day 3 (profiles + validated config with `@ConfigurationProperties` + `@Validated`). Post #1 published 2026-12-04; fill in its reactions/comments in the archive.*
