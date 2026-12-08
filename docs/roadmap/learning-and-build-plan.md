@@ -153,7 +153,7 @@ Shared conventions (written down in `docs/db/conventions.md`):
 - Names are snake_case and plural. Every foreign key has an index. Business rules are also enforced with CHECK constraints.
 
 ### Data access per service (hybrid)
-Each service chooses its own data access, since services share contracts, not implementations ([ADR-0001](../adr/0001-split-into-services-with-database-per-service.md)). Decided 2026-12-05; to be recorded as ADR-0003.
+Each service chooses its own data access, since services share contracts, not implementations ([ADR-0001](../adr/0001-split-into-services-with-database-per-service.md)). Decided 2026-12-05; recorded in [ADR-0003](../adr/0003-hybrid-data-access.md).
 
 | Service | Data access | Why |
 |---|---|---|

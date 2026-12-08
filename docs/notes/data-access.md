@@ -23,6 +23,13 @@ A repository should feel like an in-memory collection, which is exactly what `In
 
 `JdbcClient` (Spring 6.1+) is a fluent API over `JdbcTemplate`; the skills transfer directly.
 
+Other options you'll hear about:
+| Tool | In one line |
+|---|---|
+| **jOOQ** | Type-safe SQL built in Java from classes generated from your schema; a wrong column name is a compile error |
+| **MyBatis** | Hand-written SQL in XML or annotations, mapped to objects; less common in Spring Boot shops |
+| **Spring Data JDBC** | Generated repositories like JPA, but no persistence context or lazy loading; a middle ground |
+
 At large scale, teams often avoid heavy ORMs in hot paths and prefer explicit SQL. Interviews test the **database concepts** (transactions, isolation, locking, indexes, N+1), not the tool.
 
 ### This project: hybrid, one choice per service
@@ -31,4 +38,6 @@ At large scale, teams often avoid heavy ORMs in hot paths and prefer explicit SQ
 | users-service | Spring Data JPA | Mostly CRUD; the most common Spring stack; teaches N+1, lazy loading, the persistence context |
 | products, orders | `JdbcClient` | Locking, conditional updates and the outbox are clearer as explicit SQL; matches my company's move to `JdbcTemplate` |
 
-Services share contracts, not implementations, so each can choose its own data access (ADR-0001). Details in the roadmap's "Data access per service".
+Services share contracts, not implementations, so each can choose its own data access (ADR-0001). Details in the roadmap's "Data access per service" and [ADR-0003](../adr/0003-hybrid-data-access.md).
+
+What stays the same in both styles: **Flyway owns the schema** (JPA runs with `ddl-auto=validate`, never `update`), `@Transactional` works the same over JPA and JDBC, and the service layer only sees a repository interface.

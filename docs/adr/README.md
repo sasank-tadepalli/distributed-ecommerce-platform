@@ -29,3 +29,4 @@ What gets easier, what gets harder, and what we now have to live with.
 |---|---|---|
 | [0001](0001-split-into-services-with-database-per-service.md) | Split into services by business capability, each with its own database | Accepted |
 | [0002](0002-java-21-and-gradle.md) | Java 21 (Temurin) and Gradle with the Kotlin DSL, with every version pinned | Accepted |
+| [0003](0003-hybrid-data-access.md) | Hybrid data access: Spring Data JPA in users-service, `JdbcClient` in products and orders | Accepted |
