@@ -1,5 +1,6 @@
 package io.github.sasanktadepalli.ecommerce.users.user;
 
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,10 +24,9 @@ public class UserController {
     }
 
     @PostMapping
-    public ResponseEntity<UserResponse> create(@RequestBody CreateUserRequest createUserRequest) {
+    public ResponseEntity<UserResponse> create(@Valid @RequestBody CreateUserRequest createUserRequest) {
         User user = userService.create(createUserRequest);
         UserResponse userResponse = UserResponse.from(user);
-//        URI location = URI.create("/api/v1/users/" + user.id());
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}").buildAndExpand(user.id()).toUri();
         return ResponseEntity.created(location).body(userResponse);
