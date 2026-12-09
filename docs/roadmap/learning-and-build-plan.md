@@ -63,6 +63,8 @@ There is deliberately **no shared "common" library for domain code**. Services s
 
 How each session runs: concept first (why it exists and what problem it solves), then a small task with acceptance criteria, then I write the code, then a code review (correctness, Spring idioms, what a senior reviewer would flag). Each session ends with **one interview-style question**, answered in my own words in the journal.
 
+**Standing rule: keep the Postman collections current.** Every session that adds or changes an endpoint also updates that service's collection in [`docs/api/`](../api/): at least one pass case and the fail cases (validation 400s, 404, and later 401/403/409), each with a `pm.test` status check, and a request name that states the expected result (`Missing email → 400`). A new service gets its own collection and a host variable in every environment file. The session isn't done until the collection runs green with the Collection Runner. Java tests remain the real automated tests; the collection is for manual checks, smoke tests and demos.
+
 ### Java concepts, taught when needed
 There are no standalone Java lessons. Each concept is explained the first time the service code needs it, with a short explanation and a JavaScript comparison when that helps:
 
@@ -100,7 +102,7 @@ Java itself has no dedicated sessions; see [Java concepts, taught when needed](#
 ### Phase 1: Users & Auth Service, done properly (Weeks 2–5)
 - **Week 2: Spring core + REST.** IoC/DI and beans (compared to Node's `require`), controller → service → repository layers, DTOs vs entities, Bean Validation, global error handling with `@RestControllerAdvice` returning RFC 7807 `ProblemDetail`, profiles (`application-local.yml`), and **validated configuration** (`@ConfigurationProperties` + `@Validated`, so a missing `USERS_DB_PASSWORD` fails with a clear message instead of "password authentication failed"). Week 2 keeps data in memory, so only the repository changes in Week 3.
 - **Week 3: Database design + JPA + Flyway.** Design the users schema on paper first (I review it), then Flyway `V1__init.sql`, JPA entities, relationships, the N+1 problem, transactions (`@Transactional`, propagation), UUID primary keys. Integration tests with **Testcontainers** against real Postgres. users-service uses **Spring Data JPA** (see [data access per service](#data-access-per-service-hybrid)).
-- **Week 4: Security + RBAC.** Spring Security filter chain, BCrypt/Argon2 password hashing, JWT **signed with RS256** (a private key in users-service; other services verify with the public key from a **JWKS endpoint**, so they never need to call users-service), access and refresh tokens with refresh rotation, roles and permissions, `@PreAuthorize`, ownership checks.
+- **Week 4: Security + RBAC.** Spring Security filter chain, BCrypt/Argon2 password hashing, JWT **signed with RS256** (a private key in users-service; other services verify with the public key from a **JWKS endpoint**, so they never need to call users-service), access and refresh tokens with refresh rotation, roles and permissions, `@PreAuthorize`, ownership checks. Postman: a login request whose script saves the access token as a **current-only** (never exported) environment value, Bearer auth set once at the collection level, and 401/403 cases (no token, expired token, wrong role, someone else's resource).
 - **Week 5: Auditing + polish.** JPA auditing (`created_by/at`, `updated_by/at`), an `audit_log` table written in the same transaction, correlation IDs in logs, OpenAPI/Swagger, Dockerfile (multi-stage, non-root user), and running users-service inside compose.
   - **Rewrite `verify-isolation` for the two-role model, and make it discover databases.** Today it loops over hardcoded role and database lists, so a new service database that isn't added to the test is never checked, and the test still passes. The two-role change breaks the `${db%_db}_svc` naming rule anyway, so rewrite it once: discover service databases from `pg_database` (watch what the query returns before trusting it), derive the expected roles, keep the two-way connection checks, add a SQL check that fails if `PUBLIC` still has privileges on any service database (a `NULL` ACL counts, since it means defaults apply), and make sure it fails when Postgres is down. Found through a question on LinkedIn post #1.
   - **Check the schema level too.** In every service database, fail if `PUBLIC` or the app role has `CREATE` on the `public` schema (`has_schema_privilege`). Postgres 15+ no longer grants this to `PUBLIC` in new databases, but clusters upgraded with `pg_upgrade` or restored from older dumps keep the old grant, so the test should prove it rather than rely on the version. Only the migration role should be able to create tables. Suggested in a LinkedIn comment on post #1.
@@ -108,7 +110,7 @@ Java itself has no dedicated sessions; see [Java concepts, taught when needed](#
 - ✅ Milestone: register/login/refresh/me/admin endpoints, RBAC enforced, every change audited, tests green.
 
 ### Phase 2: Products & Inventory Service (Weeks 6–8)
-- Week 6: Catalog schema (categories, products, SKUs/variants, prices, images), pagination and sorting, filtering, ETags. Data access with **`JdbcClient`** (explicit SQL, a `RowMapper` per table, keyset/offset pagination written by hand); compare with users-service's JPA. Add Redis and a **cache-aside** pattern for product reads.
+- Week 6: Catalog schema (categories, products, SKUs/variants, prices, images), pagination and sorting, filtering, ETags. Data access with **`JdbcClient`** (explicit SQL, a `RowMapper` per table, keyset/offset pagination written by hand); compare with users-service's JPA. Add Redis and a **cache-aside** pattern for product reads. Postman: a new Products Service collection and `productsHost` in the Local environment.
 - Week 7: Inventory as a separate table with a `version` column. **Optimistic locking written by hand** (`UPDATE … SET …, version = version + 1 WHERE id = ? AND version = ?`, then check the updated row count; this is what JPA's `@Version` does for you) vs pessimistic locking (`SELECT … FOR UPDATE`) vs a single **conditional update** (`UPDATE inventory SET reserved = reserved + ? WHERE sku_id = ? AND on_hand - reserved >= ?`). Write a concurrency test where 100 threads buy the last item and nothing oversells, and compare the three approaches.
 - Week 8: Validate JWTs from users-service through JWKS (the first cross-service trust). `CATALOG_MANAGER` permissions. Auditing reused here (audit columns set explicitly in SQL, since there's no JPA auditing).
 - ✅ Milestone: catalog + inventory with oversell protection proven by a test.
@@ -120,7 +122,7 @@ Java itself has no dedicated sessions; see [Java concepts, taught when needed](#
 - ✅ Milestone: checkout works end to end across 3 services, survives a service restart, and creates no duplicate orders.
 
 ### Phase 4: Gateway + events (Weeks 12–13)
-- Week 12: **Spring Cloud Gateway** as the single entry point: JWT checked at the edge, a Redis **token-bucket rate limiter**, routing, CORS.
+- Week 12: **Spring Cloud Gateway** as the single entry point: JWT checked at the edge, a Redis **token-bucket rate limiter**, routing, CORS. Postman: a **Gateway** environment where every host variable points at the gateway, so the same collections run through it unchanged; add 429 cases for the rate limiter.
 - Week 13: **Kafka** (KRaft mode) in compose. An outbox relay publishes `order.created`, `order.cancelled` and `inventory.reserved`. notification-service consumes them (logging the "email" is enough). Covers consumer groups, partition keys (orderId), at-least-once delivery, **idempotent consumers**, retry topics, and a **DLQ**.
 - ✅ Milestone: event-driven flow; take notification-service down and bring it back, and it catches up with no lost events.
 
@@ -219,7 +221,7 @@ Both use **Flyway** for the schema and Spring's `@Transactional` for transaction
 ## 7. Verification (how each milestone gets proven, not just claimed)
 - `make up` → whole stack healthy (`docker compose ps` shows everything healthy).
 - `./gradlew test` → unit tests plus Testcontainers integration tests pass for every service.
-- A Postman/Bruno collection in `docs/api/` exercises every endpoint, including RBAC negative cases (403s).
+- A Postman collection per service in `docs/api/` exercises every endpoint with pass and fail cases, including RBAC negative cases (401/403), and runs green in the Collection Runner (kept current by the standing rule in section 2). Optional in Week 14: run the collections in CI against the compose stack with Newman or the Postman CLI as a smoke test.
 - Concurrency test for inventory (Week 7), an idempotency replay test (Week 10), and a consumer-down-then-recovers test (Week 13).
 - CI green on every push (from Week 14). Grafana dashboard plus a Jaeger trace screenshot (Week 15). k6 report (Week 16).
 
