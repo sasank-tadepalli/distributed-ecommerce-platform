@@ -47,4 +47,4 @@ verify-isolation: ## Prove each service role can reach only its own database
 
 run-users: ## Run users-service with .env loaded
 	@echo "Running users service..."
-	@set -a; . ./.env; set +a; ./gradlew :services:users-service:bootRun
+	@set -a; . ./.env; set +a; SPRING_PROFILES_ACTIVE=local ./gradlew :services:users-service:bootRun
