@@ -67,6 +67,7 @@ Status key: ⬜ Not started · 🟡 In progress · ✅ Done · 🔴 Blocked
 |---|---|---|---|---|
 | 1 | 2026-12-05 → 07 | Built the first real resource: `POST /api/v1/users` (201 + `Location` + body) and `GET /api/v1/users/{id}` (200 or 404), layered as controller → service → repository, with request/response DTO records and an in-memory, thread-safe repository behind a `UserRepository` interface. Review fixes: removed catch-all `try/catch` blocks, fixed a relative `Location` URL, tightened visibility. Re-planned: hybrid data access (JPA in users, `JdbcClient` in products/orders) and the `verify-isolation` rewrite moved to Week 5. | **Layers** keep business rules in one place and let storage change without touching the web layer. **DTOs** protect input (mass assignment) and output (leaks). **Interfaces only where a second implementation is real.** "Stateless beans" means no *per-request* state; *shared* state must be thread-safe. **Only catch exceptions you can handle**: checked exceptions tempt you into swallowing everything. | 1.5 h |
 | 2 | 2026-12-08 | Recorded the hybrid data-access decision as [ADR-0003](adr/0003-hybrid-data-access.md) (Q&A). Added Bean Validation to `POST /api/v1/users`: `email` (not blank, email format, max 254) and `fullName` (not blank, max 100), enabled with `@Valid`. Tested with curl: 4 bad requests → 400, 1 good → 201. | **Annotations do nothing without `@Valid`**; with it, bad input is rejected before the controller method runs. `@NotNull` < `@NotEmpty` < `@NotBlank`. `@Size` is for length, `@Min`/`@Max` for numeric values. The default 400 body hides which field failed (a safe default); **the server knows, the client doesn't** until global error handling (Day 4). Validation accepts or rejects; normalization changes data and belongs in the service. | 1 h |
+| 3 | 2026-12-08 → 09 | Added a `local` profile: health details are hidden by default and shown only locally (`make run-users` activates it). Made a missing `USERS_DB_PASSWORD` fail at startup with an error naming `users.db.password`: a validated `@ConfigurationProperties` record, and a `DataSource` bean built from it. Hit two gaps on the way (below). Added a Postman collection with pass/fail cases for every users-service endpoint, plus a standing rule to keep it current. Answered LinkedIn comments, which added three items to the plan (schema-level grants, per-service connection caps, a scheduled drift check). | **Profiles** layer environment-specific config over a base file; the base holds **safe defaults** (secure by default). **`@ConfigurationProperties` + `@Validated`** = typed, validated config. A validation gate only works if (1) a missing value actually fails the rule and (2) the gate runs **before** anything uses the value. Defining my own bean replaces the auto-configured one (`@ConditionalOnMissingBean`). | 2 h |
 
 **Week summary:** _(end of the week)_
 
@@ -196,6 +197,20 @@ Why the database is the real guarantee: a service-level "SELECT, then INSERT" un
 
 *Follow-up an interviewer might ask:* "Isn't checking in three places duplication?" → Only if the *same* rule is repeated. Cheap, stateless rules go at the edge; rules needing state go in the service; the database guards what must never be violated, even by a bug or a race. The same idea prevents overselling inventory in Week 7.
 
+### Week 2, Day 3: Your service is deployed with a required config value missing. How do you make sure it fails immediately with a clear error, instead of starting up and failing later in a confusing way?
+
+*Answer:* validate configuration at startup, so a bad deploy never becomes a running service:
+1. **Bind config into a typed, validated object:** a `@ConfigurationProperties` record with `@Validated` and constraints like `@NotBlank`. A violation stops startup with a report naming the property, its value, the file and line it came from, and the reason.
+2. **No defaults for required values or secrets.** A default silently turns "missing" into "something". Watch for subtler versions too: Spring leaves an unresolved `${VAR}` as literal text, which passes `@NotBlank`, so the placeholder needs an *empty* default (`${VAR:}`) for the rule to see "missing".
+3. **The check must run before anything uses the value.** Make the consumer depend on the validated object (here, the `DataSource` bean takes it as a parameter); otherwise it can use the raw value first.
+4. **Only misconfiguration fails fast.** A dependency that's temporarily down (the database) shouldn't stop startup or kill the app: stay up, report not-ready, and recover.
+
+Why it matters: in a rolling deploy, a new version that fails at startup never receives traffic, and the old version keeps running. A version that starts and fails later takes traffic down with it.
+
+*In this project:* `UsersDbProperties(@NotBlank String password)` bound from `users.db.password: ${USERS_DB_PASSWORD:}`, and `DataSourceConfig` builds the pool from it. A missing password now fails with `Property: users.db.password, Value: "", Reason: must not be blank` instead of "password authentication failed".
+
+*Follow-up an interviewer might ask:* "What about values you can only check at runtime, like whether the database is reachable?" → Those aren't config errors. They go in readiness health checks: the instance stays up but gets no traffic until the dependency is back.
+
 <!-- Template:
 ### Day N: <question>
 *Answer:* (core claim → trade-offs → how it applies in this project)
@@ -228,6 +243,8 @@ Every bug, confusing error and "why doesn't this work" moment goes here.
 | 2026-12-07 | Code review: both controller methods wrapped everything in `try/catch (Exception e)` → `400 Bad Request` | `new URI(String)` throws a **checked** `URISyntaxException`, so the compiler forced handling it, and the catch-all spread to both methods. The result: every failure (my bugs, a future DB outage) would tell the client *they* made a mistake, and the error would vanish with no log. | Removed both blocks. Built the URI without a checked exception. Errors now propagate, to be handled centrally by `@RestControllerAdvice` (Week 2, Day 4). | **Only catch what you can handle.** A client error is 4xx; a server failure is 5xx and must be logged. Spring already returns 400 for invalid path variables before the method runs. |
 | 2026-12-07 | `Location` header pointed at the wrong URL: `/api/v1/api/v1/users/<id>` | `new URI("api/v1/users/" + id)` had **no leading slash**, so it's a *relative* reference, and clients resolve it against the request URL `/api/v1/users` | `ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}").buildAndExpand(id).toUri()` → an absolute `http://localhost:8080/api/v1/users/<id>` | Check headers with `curl -i`, not just the body. Build URLs from the request instead of concatenating strings. |
 | 2026-12-08 | `fullName` length limit didn't work as expected with `@Max(100)` | `@Max` checks a **numeric value**, not a length. On a `String`, Hibernate Validator tries to parse it as a number, so a normal name doesn't parse and is rejected. The compiler doesn't check which constraint fits which type, so there was no error until runtime. | `@Size(max = 100)` | `@Size` = length (strings, collections); `@Min`/`@Max` = numeric values. Constraint mistakes compile fine, so test each rule with a request that should pass **and** one that should fail. |
+| 2026-12-08 | Break test: with `@NotBlank` on the password, a missing `USERS_DB_PASSWORD` still failed with *"password authentication failed"* | `users.db.password: ${USERS_DB_PASSWORD}` had no default, so Spring left the placeholder as **literal text**: a 20-character string, which is not blank. The validation ran and passed. | Empty default: `${USERS_DB_PASSWORD:}`. Missing now becomes `""`, which `@NotBlank` rejects. | The same root cause as Week 1, Day 5. A rule only catches "missing" if missing actually looks like a violation. |
+| 2026-12-08 | With the empty default, startup still reached Postgres first: *"no password was provided"*, and no validation error | Validation runs only when Spring **creates** the record. JPA's `entityManagerFactory` is created early (a `LoadTimeWeaverAware` bean) and pulls in Flyway, which pulls in the `DataSource`, which connects. Nothing depended on the record, so it was created later. | `DataSourceConfig`: my own `HikariDataSource` bean that takes `UsersDbProperties` as a parameter, so Spring must validate it first. My bean replaces the auto-configured one (`@ConditionalOnMissingBean`), and `@ConfigurationProperties("spring.datasource.hikari")` keeps the Hikari settings. Startup now fails with a box naming `users.db.password`. | **A validation gate only protects what passes through it.** Make the consumer depend on the validated object. Read the stack trace bottom-up to see the real creation order. |
 | | | | | |
 
 ---
@@ -274,6 +291,9 @@ Significant decisions also get a full ADR in [docs/adr](adr/).
 | 2026-12-05 | One `fullName` field, not first/last | Many real names don't fit first/last; split only if a provider requires it | `firstName` + `lastName` | |
 | 2026-12-08 | Validate input shape at the edge with Bean Validation on request DTOs (`@Valid`); limits: email ≤ 254, `fullName` ≤ 100 | Bad requests fail fast with a 400 before reaching the service; 254 is the longest address the email standards allow | Manual `if` checks in the controller or service; no limits | |
 | 2026-12-08 | Normalization (trimming, lowercasing email) goes in the service, not in annotations | Validation only accepts or rejects; normalization changes data and is a domain rule that must run before the uniqueness check | Annotations or a custom deserializer | |
+| 2026-12-08 | Base config = safe defaults for every environment; a `local` profile adds dev conveniences (`show-details: always`) | Secure by default: forgetting a profile in production fails toward hiding details, not leaking them | Base file with dev settings, overridden in production | |
+| 2026-12-09 | Validate the DB password in a `@ConfigurationProperties` record and build my own `DataSource` from it | A missing secret fails at startup naming the property; making the `DataSource` depend on the record guarantees validation runs before the pool connects | Rely on the database's auth error; `@Value` (no validation); force ordering with a `BeanFactoryPostProcessor` (too complex) | |
+| 2026-12-09 | A Postman collection per service in `docs/api/`, updated whenever an endpoint changes; environment variables for hosts, collection variables per service | Repeatable manual and smoke tests and demos; switching environments (e.g. the Week 12 gateway) retargets every request without editing them | Ad hoc curl commands; one request with many manual edits | |
 | | | | | |
 
 ---
@@ -352,6 +372,11 @@ One-line definitions as a quick index. Full explanations are in [docs/notes](not
 | `@Valid` | Triggers validation of a parameter. Without it, constraint annotations do nothing. Failure → `MethodArgumentNotValidException` → 400. | `create(@Valid @RequestBody …)` | 2 |
 | `@NotNull` / `@NotEmpty` / `@NotBlank` | Reject `null` / also `""` (and empty collections) / also whitespace-only strings. `@NotBlank` for text. | `email`, `fullName` | 2 |
 | Check-then-act race | Checking a condition, then acting on it, when another request can change it in between. Only an atomic DB constraint or lock is safe. | Duplicate email (Week 3), overselling (Week 7) | 2 |
+| Spring profile | A named set of config (`application-<name>.yaml`) loaded on top of the base file when active. | `local`, activated with `SPRING_PROFILES_ACTIVE=local` | 2 |
+| Property precedence | Command-line args > env vars > profile file > base file. Files hold defaults; the environment overrides them. | Same build runs locally, in Compose and in the cloud | 2 |
+| `@ConfigurationProperties` | Binds a group of properties (`users.db.*`) into a typed record; with `@Validated`, a violation stops startup with a clear report. | `UsersDbProperties` | 2 |
+| Relaxed binding | Env var names map to properties: `SPRING_PROFILES_ACTIVE` → `spring.profiles.active`. | Activating the profile from the Makefile | 2 |
+| Secure by default | Defaults are the safe choice; a forgotten setting fails toward less exposure. | `show-details: never` in the base file | 2 |
 | | | | |
 
 Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking, cache-aside, idempotency, transactional outbox, circuit breaker, consumer groups, DLQ, RED metrics, distributed tracing, saga, CQRS.
@@ -454,4 +479,4 @@ Read alongside the week that uses it, not all up front.
 
 ---
 
-*Last updated: 2026-12-08 · Current: Week 2, Day 2 done → next: Week 2, Day 3 (profiles + validated config with `@ConfigurationProperties` + `@Validated`). Post #1 published 2026-12-04; fill in its reactions/comments in the archive.*
+*Last updated: 2026-12-10 · Current: Week 2, Day 3 done → next: Week 2, Day 4 (global error handling: `@RestControllerAdvice` + `ProblemDetail`, so 400s name the failing field). Post #1 published 2026-12-04; fill in its reactions/comments in the archive.*
