@@ -51,7 +51,7 @@ spring:
   datasource:
     url: ${USERS_DB_URL:jdbc:postgresql://localhost:5432/users_db}   # env var, with a default after ':'
     username: ${USERS_DB_USERNAME:users_svc}
-    password: ${USERS_DB_PASSWORD}                                    # secret: NO default
+                                      # password: not here, see "Validated configuration" below
   jpa:
     hibernate:
       ddl-auto: validate      # Hibernate checks the schema, never changes it. Flyway owns the schema.
@@ -59,7 +59,10 @@ spring:
 management:
   endpoint:                   # singular: settings for ONE endpoint (plural "endpoints" = all of them)
     health:
-      show-details: always    # local only: reveals infrastructure details
+      show-details: never     # safe default; the local profile sets "always"
+users:
+  db:
+    password: ${USERS_DB_PASSWORD:}   # secret: no real default; empty so a missing value fails @NotBlank
 ```
 - `ddl-auto: update` is a famous production footgun: Hibernate silently alters tables. Use `validate` and let Flyway do migrations.
 - ⚠️ **Spring Boot silently ignores unknown properties.** `management.endpoints.health.show-details` (plural) does nothing and causes no error. Verify the effect (the `db` component must appear in health).
@@ -70,7 +73,7 @@ If `USERS_DB_PASSWORD` isn't set, Spring Boot **doesn't** report a missing varia
 FATAL: password authentication failed for user "users_svc"
 ```
 It's the same pattern as `psql` leaving `:'var'` as literal text (see [postgres.md](postgres.md)). After a config change, "password authentication failed" may mean **the variable never reached the process**.
-**Good:** it still fails **at startup**, not later. **Better (Week 2):** validate config with `@ConfigurationProperties` + `@Validated` + `@NotBlank`, so the error names the missing value.
+**Good:** it still fails **at startup**, not later. **Better (done in Week 2, Day 3):** validated configuration, so the error names the missing value. See [Validated configuration](#validated-configuration-configurationproperties).
 
 ### JDBC URL anatomy
 ```
@@ -91,9 +94,69 @@ jdbc:postgresql://localhost:5432/users_db
 Spring reads **environment variables**, not `.env` files:
 ```makefile
 run-users: ## Load .env and run users-service
-	@set -a; . ./.env; set +a; ./gradlew :services:users-service:bootRun
+	@set -a; . ./.env; set +a; SPRING_PROFILES_ACTIVE=local ./gradlew :services:users-service:bootRun
 ```
-`set -a` exports every variable defined after it, `. ./.env` (= `source`) defines them, and `set +a` turns auto-export back off. `:services:users-service:bootRun` is a **task path**: project, then task.
+`set -a` exports every variable defined after it, `. ./.env` (= `source`) defines them, and `set +a` turns auto-export back off. `VAR=value command` sets a variable for that one command only. `:services:users-service:bootRun` is a **task path**: project, then task.
+
+## Profiles
+A **profile** is a named set of config that applies only when active. `application.yaml` always loads; `application-local.yaml` loads **on top of it** when `local` is active, and its values win.
+
+| Node | Spring Boot |
+|---|---|
+| `NODE_ENV=development` | `SPRING_PROFILES_ACTIVE=local` |
+| `config/default.json` + `config/development.json` | `application.yaml` + `application-local.yaml` |
+
+**Rule: the base file holds safe defaults for every environment, including production; profiles add dev conveniences.** That's *secure by default*: if someone forgets to set a profile in production, the app shows *less*, not more. Example: `show-details: never` in the base file, `always` in `local`.
+
+Check which profile is active in the startup log: `The following 1 profile is active: "local"`.
+
+**Precedence** (higher wins): command-line args (`--server.port=9090`) > environment variables (`SERVER_PORT`) > `application-<profile>.yaml` > `application.yaml`. Files hold defaults; the environment overrides them, so the same JAR runs everywhere.
+
+**Relaxed binding:** env var names map to properties: uppercase, `_` for `.` (`SPRING_PROFILES_ACTIVE` → `spring.profiles.active`, `USERS_DB_PASSWORD` could bind `users.db.password`).
+
+## Validated configuration (`@ConfigurationProperties`)
+| | `@Value("${x}")` | `@ConfigurationProperties` |
+|---|---|---|
+| Shape | One value per annotation, scattered | A **typed record** for a group (`users.db.*`) |
+| Validation | None | `@Validated` + Bean Validation |
+| Failure | When that bean is created, with a generic message | At startup, with a report naming the property |
+| Testing | Needs Spring | Just `new` the record |
+| Node equivalent | `process.env.X` inline | A `zod`/`envalid`-validated config object |
+
+```java
+@Validated
+@ConfigurationProperties(prefix = "users.db")
+public record UsersDbProperties(@NotBlank String password) { }
+```
+Register records with `@ConfigurationPropertiesScan` on the application class (like component scanning, but for properties).
+
+A missing password now fails like this:
+```
+Binding to target …UsersDbProperties failed:
+    Property: users.db.password
+    Value: ""
+    Origin: class path resource [application.yaml] - 17:15
+    Reason: must not be blank
+```
+
+### Two gaps I hit making it work ⚠️
+1. **The literal placeholder passes `@NotBlank`.** With `${USERS_DB_PASSWORD}` and no default, a missing variable becomes the 20-character text `${USERS_DB_PASSWORD}`, which isn't blank. **Fix:** an empty default, `${USERS_DB_PASSWORD:}`, so missing becomes `""`.
+2. **Validation ran too late.** Spring validates the record only when it **creates** it. JPA's `entityManagerFactory` is created early (it's a `LoadTimeWeaverAware` bean) and pulls in Flyway → `DataSource` → a connection attempt, before anything needs the record. **Fix:** make the `DataSource` depend on it:
+   ```java
+   @Bean
+   @ConfigurationProperties("spring.datasource.hikari")      // keep binding Hikari settings
+   public HikariDataSource dataSource(DataSourceProperties props, UsersDbProperties usersDb) {
+       return props.initializeDataSourceBuilder()
+               .type(HikariDataSource.class)
+               .password(usersDb.password())
+               .build();
+   }
+   ```
+   My bean **replaces** the auto-configured one (`@ConditionalOnMissingBean`). Spring Boot 4 moved `DataSourceProperties` to `org.springframework.boot.jdbc.autoconfigure`.
+
+**Lessons:** a rule only catches "missing" if missing actually violates it, and **a validation gate only protects what has to pass through it**.
+
+> 🎯 **Interview:** "How do you make a missing config value fail fast?" → Bind it into a validated `@ConfigurationProperties` object, give secrets no real default, make sure the check runs before anything uses the value, and fail fast only on misconfiguration. A dependency outage should be handled by readiness, not by crashing.
 
 ## HikariCP (connection pool)
 Opening a DB connection is expensive (TCP handshake, password auth, Postgres starts a backend process per connection). A **pool** opens connections once and **lends** them to requests, which **return** them instead of closing them. HikariCP is Spring Boot's default pool ("hikari" = *light* in Japanese). Node equivalent: `new Pool()` in node-postgres.
