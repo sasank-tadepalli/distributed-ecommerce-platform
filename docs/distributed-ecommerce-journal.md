@@ -71,7 +71,7 @@ Status key: ⬜ Not started · 🟡 In progress · ✅ Done · 🔴 Blocked
 | 4   | 2026-12-12 → 13 | Added global error handling: a `GlobalExceptionHandler` (`@RestControllerAdvice` extending `ResponseEntityExceptionHandler`), so every error is an RFC 9457 problem detail (`application/problem+json`). A 400 now lists each failing field in an `errors` array, an unknown user id is a 404 via a new `UserNotFoundException`, and anything unexpected is a generic 500 with the stack trace logged only. Review fixes: an extra handler parameter that caused a 500, a record named `Error`, a 404 logged as an error. Verified every error type with curl and Newman (17 requests, 43 assertions).            | **One place turns exceptions into responses**, so controllers only handle the happy path. Extending `ResponseEntityExceptionHandler` gives Spring's own errors (400, 405, 415) the same format for free. The **service throws domain exceptions** and knows nothing about HTTP. **4xx is the client's mistake, so don't log it as an error; 5xx is mine, so log it fully and tell the client nothing.**                                             | 1.5   |
 | 5 | 2026-12-13 | Learned testing from zero (what a test is, how JUnit runs it, Arrange/Act/Assert, test doubles), using `InfoServiceTest` and breaking it on purpose. Wrote `UserControllerTest`, my first Spring tests: a `@WebMvcTest` slice with a mocked `UserService` covering GET 200, GET unknown id → 404 problem detail, POST 201 with `Location`, and POST missing email → 400 naming the field with the service never called. Broke each test once to see it fail. Re-planned: Day 6 (week review + schema design) moves to Week 3; the diff review joins Day 7. | **A test passes if it doesn't throw**; an assertion is just "throw if this isn't true". Replace anything that changes between runs (time, a dependency) with something the test controls. A **slice test** loads only the web layer, so it's fast and needs no database. An unprogrammed mock returns `null`. **`any()` can hide bugs**: match the exact argument when passing it is the behaviour under test. Test what the code *did* (no side effects), not just what it answered. | 1.5 h |
 
-**Week summary:** _(end of the week)_
+**Week summary:** users-service has its first real API: create and get users through controller → service → repository layers, with request/response DTOs and data in memory, behind a repository interface that JPA replaces in Week 3. Input is validated at the edge (Bean Validation), and every error, mine or Spring's, comes back as one RFC 9457 problem detail: 400s name the failing field, an unknown user is a 404, and a 500 says nothing about internals while the log keeps the stack trace. Configuration is safe by default, with a `local` profile for dev conveniences, and a missing database password now stops startup with an error naming the property. I recorded the hybrid data-access decision (ADR-0003), wrote my first tests ever (four controller slice tests that run without a database), and built a Postman collection that Claude now keeps current. The best interview story is fail-fast config: "missing password" looked like "wrong password", and fixing it exposed two gaps, an unresolved placeholder passing as text and validation running after the connection pool had already connected. Some days had less focus than usual, so I shortened sessions and moved Day 6 (week review and schema design) to Week 3. What I'd change: write each feature's tests in the same session (a test would have caught the Day 4 handler bug immediately), and choose a smaller scope at the start of a low-energy day instead of stretching. Next: Week 3, a real database: schema design, Flyway, JPA and Testcontainers.
 
 <!-- Copy this block for each new week:
 
@@ -459,7 +459,7 @@ Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking,
 
 | Week | Topic                                                                                                        | Link                                                                                           | Reactions | Comments | What resonated               |
 | ---- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | --------- | -------- | ---------------------------- |
-| 1    | Postgres `PUBLIC` defaults broke per-service DB isolation; fixed with `REVOKE ALL` + a two-way negative test | [Post](https://www.linkedin.com/feed/update/urn:li:activity:7534624856030564353/) (2026-12-04) |           |          | _(fill in after a few days)_ |
+| 1    | Postgres `PUBLIC` defaults broke per-service DB isolation; fixed with `REVOKE ALL` + a two-way negative test | [Post](https://www.linkedin.com/feed/update/urn:li:activity:7534624856030564353/) (2026-12-04) |           | 8        | Specific follow-up questions from engineers (schema grants, connection caps, drift checks); three became roadmap items |
 
 ### Post formula
 
@@ -507,6 +507,62 @@ Next week: Spring core and my first real REST API.
 Follow along or check out the code: github.com/sasank-tadepalli/distributed-ecommerce-platform
 
 #Java #SpringBoot #PostgreSQL #Microservices #BackendEngineering
+```
+
+### Week 2 draft
+
+Story: Week 2 Day 3's fail-fast config (a missing password reported as a wrong one; two gaps before the fix worked), told as my own experience, with a short snippet at each step.
+
+```text
+My service said "wrong password." The real problem: there was no password at all.
+
+I'm in week 2 of building a distributed e-commerce backend in Spring Boot, and I wanted one thing: if a required setting is missing, the app should refuse to start and tell me exactly what's missing.
+
+So I tested it. I removed the database password and started the service. I expected a clear error. Instead I got:
+
+FATAL: password authentication failed for user "users_svc"
+
+That confused me for a while. It turns out Spring keeps an unresolved ${USERS_DB_PASSWORD} as literal text, so it had sent that string to Postgres as the password.
+
+My first fix was a validated config object:
+
+@Validated
+@ConfigurationProperties("users.db")
+record UsersDbProperties(@NotBlank String password) {}
+
+I ran it again. Same error. The literal text isn't blank, so my check happily passed it. Giving the variable an empty default finally made "missing" look missing:
+
+password: ${USERS_DB_PASSWORD:}
+
+I thought I was done. I wasn't. Now the error said "no password was provided", and it came from the database driver, not from my check. Spring had created the connection pool before my config object, so it tried to connect before anything validated the password.
+
+What finally worked was building the connection pool from the validated object, so Spring has to check the password first:
+
+@Bean
+HikariDataSource dataSource(DataSourceProperties props, UsersDbProperties db) {
+    return props.initializeDataSourceBuilder()
+        .type(HikariDataSource.class)
+        .password(db.password())
+        .build();
+}
+
+Now the service refuses to start and says exactly what's wrong:
+
+Property: users.db.password
+Value: ""
+Reason: must not be blank
+
+Why I cared: the service failed to start either way, but "wrong password" sends whoever is debugging off to check a secret that was never set. An error that names the missing property turns that into a one-minute fix.
+
+What I took away:
+→ A check only protects what actually passes through it.
+→ "Missing" has to look like a violation, or the rule never fires.
+
+Next week: a real database with Flyway, JPA and Testcontainers.
+
+Code: github.com/sasank-tadepalli/distributed-ecommerce-platform
+
+#Java #SpringBoot #PostgreSQL #BackendEngineering #Microservices
 ```
 
 ---
