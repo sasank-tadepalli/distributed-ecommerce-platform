@@ -101,5 +101,60 @@ A service-level "SELECT, then INSERT" uniqueness check is a **check-then-act rac
 
 > 🎯 **Interview:** "Where should validation happen?" → In every layer, each checking something different: shape at the edge, business rules in the service, invariants in the database. Only the database is safe under concurrency.
 
+## Error responses (`ProblemDetail` + `@RestControllerAdvice`)
+
+**RFC 9457 Problem Details** is the standard JSON error format, sent as `Content-Type: application/problem+json`:
+
+| Field | Meaning | Example |
+|---|---|---|
+| `status` | The HTTP status, repeated in the body | `404` |
+| `title` | Short summary of the error *type* | `"Not Found"` |
+| `detail` | What went wrong *this time* | `"User 1111… was not found"` |
+| `type` | A URI identifying the error type; omitted when it's the default `about:blank` | `https://errors.example.com/user-not-found` |
+| `instance` | The URI of this occurrence. **Not filled in automatically** by this Spring version | `/api/v1/users/1111…` |
+| *extensions* | Any extra field you add with `setProperty` | `errors: [{field, message}]` |
+
+Spring's class is `ProblemDetail`. Return one from a handler and Spring sets the status and content type.
+
+**One place maps exceptions to responses**, like Express's `(err, req, res, next)` error middleware:
+```java
+@RestControllerAdvice
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(UserNotFoundException.class)            // specific → wins
+    ProblemDetail handleUserNotFound(UserNotFoundException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(Exception.class)                        // catch-all → last resort
+    ProblemDetail handleUnexpected(Exception ex) {
+        log.error("Unhandled exception", ex);                 // full stack trace, server side only
+        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred.");
+    }
+}
+```
+- **The most specific handler wins.** `Exception.class` only catches what nothing else matched.
+- **Extending `ResponseEntityExceptionHandler`** handles Spring MVC's own exceptions (malformed JSON → 400, wrong method → 405, wrong content type → 415, failed `@Valid` → 400) as `ProblemDetail` for free. To customize one, **override** its method (e.g. `handleMethodArgumentNotValid` to add an `errors` array from `ex.getBindingResult().getFieldErrors()`). Don't write a second `@ExceptionHandler` for the same exception, because Spring rejects two handlers for one exception.
+- **Handler parameters are limited** to what Spring can supply: the exception, `WebRequest`, `HttpServletRequest`, and a few others. ⚠️ An unsupported one (I added `HttpHeaders`) makes the handler itself fail, and Spring falls back to Boot's default error JSON. It looks as if your handler was ignored.
+
+**Domain exceptions keep HTTP out of the service.** The service throws `UserNotFoundException` (unchecked, with a business-language message), and the advice decides it means 404. The same service can then be called from a Kafka consumer or a job.
+- `getById(id)` **throws** when the user is missing: use it when absence is an error.
+- `findById(id)` returns **`Optional`**: use it when absence is a normal outcome the caller must handle.
+- `repository.findById(id).orElseThrow(() -> new UserNotFoundException(id))` turns one into the other.
+
+**What to log**
+
+| Status | Whose fault | Log | Response body |
+|---|---|---|---|
+| 4xx | The client's | Nothing, or `debug`/`info`. Track the rate as a metric | Specific and actionable (which field, which id) |
+| 5xx | Mine | `log.error("…", ex)`: pass the exception **as the last argument** so the stack trace is printed | Generic. **Never** stack traces, exception messages, SQL, class names or hostnames |
+
+**Logger:** `private static final Logger log = LoggerFactory.getLogger(MyClass.class);` uses SLF4J, the logging API; Logback does the writing in Spring Boot. `static` gives one logger per class, not per instance. Lombok's `@Slf4j` generates exactly this line. I don't use it here, because adding a compile-time code generator isn't worth saving one line.
+
+**Naming:** avoid class names that already exist in `java.lang` (`Error`, `Exception`, `Record`, `Process`). That package is imported automatically everywhere, so your class silently **shadows** it.
+
+> 🎯 **Interview:** "What should a 500 contain?" → Only the status, a generic message, and ideally a trace id the client can quote. Everything an engineer needs goes to the server log, found by that trace id.
+
 ## Modeling names
 Use one **`fullName`** field, not `firstName` + `lastName`. Many names don't fit that shape (single names, family name first, two family names, particles like *van der*). See "Falsehoods programmers believe about names". Split only for a real requirement (a payment or shipping provider demands it), and then use `givenName` / `familyName`. For greetings, add an optional `preferredName` instead of parsing.
