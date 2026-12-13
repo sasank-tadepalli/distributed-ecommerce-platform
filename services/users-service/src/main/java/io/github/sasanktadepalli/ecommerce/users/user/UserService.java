@@ -4,7 +4,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -28,7 +27,7 @@ public class UserService {
         return userRepository.save(user);
     }
 
-    public Optional<User> findById(UUID id) {
-        return userRepository.findById(id);
+    public User getById(UUID id) {
+        return userRepository.findById(id).orElseThrow(() -> new UserNotFoundException(id));
     }
 }

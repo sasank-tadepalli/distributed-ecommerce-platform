@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
-import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -33,8 +32,8 @@ public class UserController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<UserResponse> findById(@PathVariable UUID id) {
-        Optional<User> user = userService.findById(id);
-        return user.map(value -> ResponseEntity.ok(UserResponse.from(value))).orElseGet(() -> ResponseEntity.notFound().build());
+    public ResponseEntity<UserResponse> getById(@PathVariable UUID id) {
+        User user = userService.getById(id);
+        return ResponseEntity.ok(UserResponse.from(user));
     }
 }
