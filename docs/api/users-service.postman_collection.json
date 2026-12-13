@@ -5,7 +5,10 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "usersApi", "value": "{{usersHost}}/api/v1" }
+    {
+      "key": "usersApi",
+      "value": "{{usersHost}}/api/v1"
+    }
   ],
   "item": [
     {
@@ -14,22 +17,41 @@
         {
           "name": "Get info → 200",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"service name is users-service\", () => pm.expect(pm.response.json().service).to.eql(\"users-service\"));",
-              "pm.test(\"serverTime is present\", () => pm.expect(pm.response.json().serverTime).to.be.a(\"string\"));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"service name is users-service\", () => pm.expect(pm.response.json().service).to.eql(\"users-service\"));",
+                  "pm.test(\"serverTime is present\", () => pm.expect(pm.response.json().serverTime).to.be.a(\"string\"));"
+                ]
+              }
+            }
           ],
-          "request": { "method": "GET", "url": "{{usersApi}}/info" }
+          "request": {
+            "method": "GET",
+            "url": "{{usersApi}}/info"
+          }
         },
         {
           "name": "POST info → 405",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 405\", () => pm.response.to.have.status(405));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 405\", () => pm.response.to.have.status(405));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));"
+                ]
+              }
+            }
           ],
-          "request": { "method": "POST", "url": "{{usersApi}}/info" }
+          "request": {
+            "method": "POST",
+            "url": "{{usersApi}}/info"
+          }
         }
       ]
     },
@@ -39,156 +61,332 @@
         {
           "name": "Valid → 201",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
-              "pm.test(\"has Location header\", () => pm.response.to.have.header(\"Location\"));",
-              "const body = pm.response.json();",
-              "pm.test(\"Location points at the new user\", () => pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/api/v1/users/\" + body.id));",
-              "pm.test(\"body has id and createdAt\", () => { pm.expect(body.id).to.be.a(\"string\"); pm.expect(body.createdAt).to.be.a(\"string\"); });",
-              "pm.environment.set(\"userId\", body.id);"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"has Location header\", () => pm.response.to.have.header(\"Location\"));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Location points at the new user\", () => pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/api/v1/users/\" + body.id));",
+                  "pm.test(\"body has id and createdAt\", () => { pm.expect(body.id).to.be.a(\"string\"); pm.expect(body.createdAt).to.be.a(\"string\"); });",
+                  "pm.environment.set(\"userId\", body.id);"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"Sasank T\"\n}", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"Sasank T\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "Client-set id ignored → 201",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
-              "pm.test(\"id was generated by the server\", () => pm.expect(pm.response.json().id).to.not.eql(\"00000000-0000-0000-0000-000000000000\"));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"id was generated by the server\", () => pm.expect(pm.response.json().id).to.not.eql(\"00000000-0000-0000-0000-000000000000\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\n  \"id\": \"00000000-0000-0000-0000-000000000000\",\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"Mass Assignment\"\n}", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"00000000-0000-0000-0000-000000000000\",\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"Mass Assignment\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "Missing email → 400",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                  "pm.test(\"names the email field\", () => pm.expect(pm.response.json().errors.map(e => e.field)).to.include(\"email\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\n  \"fullName\": \"Sasank T\"\n}", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Sasank T\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "Blank fullName → 400",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                  "pm.test(\"names the fullName field\", () => pm.expect(pm.response.json().errors.map(e => e.field)).to.include(\"fullName\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"   \"\n}", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"   \"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "Invalid email → 400",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                  "pm.test(\"names the email field\", () => pm.expect(pm.response.json().errors.map(e => e.field)).to.include(\"email\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"not-an-email\",\n  \"fullName\": \"Sasank T\"\n}", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"not-an-email\",\n  \"fullName\": \"Sasank T\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "fullName 101 chars → 400",
           "event": [
-            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
-              "pm.variables.set(\"longName\", \"a\".repeat(101));"
-            ] } },
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
-            ] } }
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"longName\", \"a\".repeat(101));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                  "pm.test(\"names the fullName field\", () => pm.expect(pm.response.json().errors.map(e => e.field)).to.include(\"fullName\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"{{longName}}\"\n}", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"{{longName}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "fullName 100 chars → 201",
           "event": [
-            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
-              "pm.variables.set(\"longName\", \"a\".repeat(100));"
-            ] } },
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 201\", () => pm.response.to.have.status(201));"
-            ] } }
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"longName\", \"a\".repeat(100));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"{{longName}}\"\n}", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"{{longName}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "Null fullName → 400",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                  "pm.test(\"names the fullName field\", () => pm.expect(pm.response.json().errors.map(e => e.field)).to.include(\"fullName\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": null\n}", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "Malformed JSON → 400",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "{\"email\": \"user@example.com\",", "options": { "raw": { "language": "json" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "{\"email\": \"user@example.com\",",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {
           "name": "Empty body → 400",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
-            "header": [ { "key": "Content-Type", "value": "application/json" } ],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": "{{usersApi}}/users"
           }
         },
         {
           "name": "Text body → 415",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 415\", () => pm.response.to.have.status(415));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 415\", () => pm.response.to.have.status(415));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));"
+                ]
+              }
+            }
           ],
           "request": {
             "method": "POST",
             "url": "{{usersApi}}/users",
-            "body": { "mode": "raw", "raw": "email=user@example.com", "options": { "raw": { "language": "text" } } }
+            "body": {
+              "mode": "raw",
+              "raw": "email=user@example.com",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            }
           }
         }
       ]
@@ -199,30 +397,60 @@
         {
           "name": "Existing → 200",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"returns the saved user\", () => pm.expect(pm.response.json().id).to.eql(pm.environment.get(\"userId\")));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"returns the saved user\", () => pm.expect(pm.response.json().id).to.eql(pm.environment.get(\"userId\")));"
+                ]
+              }
+            }
           ],
-          "request": { "method": "GET", "url": "{{usersApi}}/users/{{userId}}" }
+          "request": {
+            "method": "GET",
+            "url": "{{usersApi}}/users/{{userId}}"
+          }
         },
         {
           "name": "Unknown id → 404",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                  "pm.test(\"detail names the id\", () => pm.expect(pm.response.json().detail).to.include(\"11111111-1111-1111-1111-111111111111\"));"
+                ]
+              }
+            }
           ],
-          "request": { "method": "GET", "url": "{{usersApi}}/users/11111111-1111-1111-1111-111111111111" }
+          "request": {
+            "method": "GET",
+            "url": "{{usersApi}}/users/11111111-1111-1111-1111-111111111111"
+          }
         },
         {
           "name": "Not a UUID → 400",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));"
+                ]
+              }
+            }
           ],
-          "request": { "method": "GET", "url": "{{usersApi}}/users/abc" }
+          "request": {
+            "method": "GET",
+            "url": "{{usersApi}}/users/abc"
+          }
         }
       ]
     },
@@ -232,13 +460,22 @@
         {
           "name": "Health → 200",
           "event": [
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"status is UP\", () => pm.expect(pm.response.json().status).to.eql(\"UP\"));",
-              "pm.test(\"db details shown (local profile only)\", () => pm.expect(pm.response.json().components.db.status).to.eql(\"UP\"));"
-            ] } }
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"status is UP\", () => pm.expect(pm.response.json().status).to.eql(\"UP\"));",
+                  "pm.test(\"db details shown (local profile only)\", () => pm.expect(pm.response.json().components.db.status).to.eql(\"UP\"));"
+                ]
+              }
+            }
           ],
-          "request": { "method": "GET", "url": "{{usersHost}}/actuator/health" }
+          "request": {
+            "method": "GET",
+            "url": "{{usersHost}}/actuator/health"
+          }
         }
       ]
     }
