@@ -5,7 +5,23 @@
 |---|---|---|
 | **JUnit 5 (Jupiter)** | Test runner: `@Test` marks a test method | `test()` |
 | **AssertJ** | Fluent assertions: `assertThat(actual).isEqualTo(expected)` | `expect(actual).toEqual(expected)` |
-| **Mockito** | Mocks (later) | `jest.fn()` |
+| **Mockito** | Mocks: fake dependencies programmed per test | `jest.fn()` / `jest.mock()` |
+
+## How a test runs
+A test is **code that runs your code and checks the result**: the curl-and-look you'd do by hand, with the "look" written as code.
+1. `./gradlew test` compiles `src/main`, then `src/test`. Test code is never part of the deployed app.
+2. JUnit scans the test classes for `@Test` methods.
+3. For **each** method it creates a **new instance** of the class (so tests can't affect each other), calls the method and records the result:
+   - the method returns normally → ✅ pass
+   - it throws anything → ❌ (a failed assertion is reported as a *failure*, any other exception as an *error*)
+
+**An assertion is just "throw if this isn't true"**, with a helpful message. A test with no assertions (`contextLoads`) passes if nothing throws.
+
+**Reading a failure:** look at the expected vs actual lines, the `at …Test.java:<line>` that points at the failing assertion, and, for an unexpected exception, the first stack frames in **your** code. Skip the framework frames.
+
+**Test doubles** replace a dependency with one the test controls, so the expected result is known:
+- **Stub/fake:** fixed answers (`Clock.fixed`).
+- **Mock:** programmed in the test, and can be asked afterwards how it was called (Mockito).
 
 ## A plain unit test: no Spring needed
 Because `InfoService` uses constructor injection, a test builds it with `new`: no Spring context, no database, no Tomcat. It runs in milliseconds.
@@ -53,14 +69,52 @@ Node equivalent: `jest.useFakeTimers().setSystemTime(...)`, but Java passes the 
 - ⚠️ The generated `contextLoads` test starts the **whole app** (`@SpringBootTest`), so it needs Postgres running and `USERS_DB_PASSWORD` set. Fixed properly with Testcontainers in Week 3.
 
 ## See it fail first
-Change the expected value on purpose, run it, and read the failure (AssertJ shows expected vs actual), then change it back. **A test you've never seen fail proves nothing.**
+Break the **code** on purpose (e.g. return `"oops"`), run the test, read the failure, then undo. Breaking the code is better than changing the expected value, because it proves the test notices a real bug. **A test you've never seen fail proves nothing.**
 
-## Kinds of tests (coming later)
-| Kind | Starts | Speed | Week |
-|---|---|---|---|
-| Plain unit test | Nothing, just `new` | ms | Now |
-| Slice test (`@WebMvcTest`) | Only the web layer, to check URLs, status codes and JSON | ~1 s | 2 |
-| Integration test (`@SpringBootTest` + Testcontainers) | The whole app + a real Postgres in Docker | seconds | 3 |
+## Kinds of tests
+| Kind | Starts | Speed | Use for | Week |
+|---|---|---|---|---|
+| Plain unit test | Nothing, just `new` | ms | Logic in one class | 1 |
+| Slice test (`@WebMvcTest`) | Only the web layer; services are mocks | ~1 s | The HTTP contract: URLs, status codes, headers, JSON, validation, error responses | 2 |
+| Integration test (`@SpringBootTest` + Testcontainers) | The whole app + a real Postgres in Docker | seconds | Wiring, config, SQL, transactions | 3 |
+
+**Test pyramid:** many unit tests, a focused set of slice tests, a few integration tests for critical paths.
+
+## Controller slice tests (`@WebMvcTest`)
+```java
+@WebMvcTest(UserController.class)        // only this controller + MVC, advice, Jackson, validation
+class UserControllerTest {
+
+    @Autowired MockMvcTester mvc;        // fake HTTP client: in memory, no port (like supertest(app))
+    @MockitoBean UserService userService; // the controller's dependency, replaced by a mock
+
+    @Test
+    void getById_unknownUser_returns404ProblemDetail() {
+        UUID id = UUID.randomUUID();
+        given(userService.getById(id)).willThrow(new UserNotFoundException(id));      // arrange
+
+        assertThat(mvc.get().uri("/api/v1/users/{id}", id))                             // act
+                .hasStatus(HttpStatus.NOT_FOUND)                                         // assert
+                .hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .bodyJson().extractingPath("$.detail").asString().contains(id.toString());
+    }
+}
+```
+Boot 4 imports: `org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest`, `org.springframework.test.context.bean.override.mockito.MockitoBean` (replaces the removed `@MockBean`), `org.springframework.test.web.servlet.assertj.MockMvcTester`, and `given`/`then` from `org.mockito.BDDMockito`.
+
+- **Field injection is fine in tests.** JUnit creates test classes and nothing depends on them, so constructor injection's benefits don't apply. `@MockitoBean` only works on fields. Constructor injection stays the rule for beans.
+- **Runs without `.env` or Postgres:** the slice has no `DataSource`.
+- **An unprogrammed mock returns `null`** (or 0/false), which usually surfaces as a `NullPointerException` and a 500.
+- **`any()` matches anything, including `null`.** Use it only when the argument doesn't matter. When passing the argument *is* the behaviour, match the exact value (records compare by value): `given(userService.create(new CreateUserRequest("ada@example.com", "Ada Lovelace")))`.
+- **POST bodies as text blocks:** `"""` … `"""`, no escaped quotes. Send with `.contentType(MediaType.APPLICATION_JSON).content(json)`.
+- **Headers:** `.hasHeader(HttpHeaders.LOCATION, "http://localhost/api/v1/users/" + id)`. `MockMvcTester` pretends every request goes to `http://localhost`.
+- **JsonPath:** `$` is the root of the JSON, so `$.errors[0].field` selects a nested value. Assert the content type **before** `.bodyJson()`.
+- **Test side effects, not just the response:** `then(userService).shouldHaveNoInteractions()` proves an invalid request never reached the service, even if the 400 looks right.
+- **Bean Validation treats `null` as valid** for every constraint except the `@Not…` ones, so a missing email produces exactly one error (`@NotBlank`). Don't rely on the order of `errors` when several fields fail.
+- **Naming:** `method_situation_expectedResult`.
+- **What a mocked controller test can't catch:** anything behind the mock: service logic, SQL, constraints, transactions, configuration, or a mock that behaves differently from the real service.
+
+**Reading a `MockMvcTester` failure:** on failure it prints the full request and response (`MockHttpServletRequest` / `MockHttpServletResponse`), like `curl -i`. The `Mockito is currently self-attaching…` warning is harmless for now; it goes away when Mockito is loaded as a Java agent (a small build change, later).
 
 ## Postman collections (manual and smoke tests)
 Collections live in [`docs/api/`](../api/), one per service. **Rule:** every endpoint change updates its collection (pass + fail cases), and it must run green. Java tests remain the real automated tests; Postman is for exploring, smoke-testing a running stack and demos.
