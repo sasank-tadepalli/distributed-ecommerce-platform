@@ -460,6 +460,7 @@ Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking,
 | Week | Topic                                                                                                        | Link                                                                                           | Reactions | Comments | What resonated               |
 | ---- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | --------- | -------- | ---------------------------- |
 | 1    | Postgres `PUBLIC` defaults broke per-service DB isolation; fixed with `REVOKE ALL` + a two-way negative test | [Post](https://www.linkedin.com/feed/update/urn:li:activity:7534624856030564353/) (2026-12-04) |           | 8        | Specific follow-up questions from engineers (schema grants, connection caps, drift checks); three became roadmap items |
+| 2 | A missing DB password reported as "wrong password"; fail-fast config with `@ConfigurationProperties` + `@Validated`, an empty default, and a `DataSource` built from the validated record | [Post](https://www.linkedin.com/feed/update/urn:li:share:7537995856273129472/) (2026-12-13) | | | _(fill in after a few days)_ |
 
 ### Post formula
 
@@ -608,4 +609,4 @@ Read alongside the week that uses it, not all up front.
 
 ---
 
-_Last updated: 2026-12-13 · Current: Week 2, Day 5 done → next: Week 2, Day 7 (Week 2 diff review, week summary, LinkedIn post #2); Day 6 moved to Week 3. Optional follow-ups: a 500 test proving internals stay hidden; load Mockito as a Java agent to silence the self-attach warning. Post #1 published 2026-12-04; fill in its reactions/comments in the archive._
+_Last updated: 2026-12-13 · Current: Week 2 done (post #2 published 2026-12-13) → next: Week 3, Day 1 (design the users schema on paper, moved from Week 2 Day 6). Optional follow-ups: a 500 test proving internals stay hidden; load Mockito as a Java agent to silence the self-attach warning. Fill in post #1's reactions and post #2's numbers in the archive._
