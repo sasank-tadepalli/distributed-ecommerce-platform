@@ -156,3 +156,50 @@ docker compose run --rm postgres env | grep DB_PASSWORD | cut -d= -f1
 | `\c users_db` | Connect to another database |
 | `\dt` | Tables in the current database |
 | `\q` | Quit |
+
+## Schema design: what each column decides
+Design on paper first (types, nullability, constraints, why), then write the migration. Example: [users-db.md](../db/users-db.md).
+
+| Decision | Options | Rule of thumb |
+|---|---|---|
+| Type | `text`/`varchar(n)`, `uuid`, `timestamptz`, `integer`/`bigint`, `text` + `CHECK` vs `ENUM` | `varchar(n)` = `text` + a length limit (same speed). `ENUM`s are hard to change; prefer `text` + `CHECK` |
+| `NULL`? | `NOT NULL` or nullable | Default to `NOT NULL`; allow `NULL` only when "unknown / not yet" is a real state (`email_verified_at`) |
+| Constraints | `PRIMARY KEY`, `UNIQUE`, `CHECK`, `DEFAULT`, foreign keys | Enforce **invariants** (rules every row must obey, whoever writes it); leave input **formats** to the API |
+| Index | Automatic for `PRIMARY KEY`/`UNIQUE`; add others for frequent `WHERE`s | An index speeds reads and costs writes |
+
+**Design for today.** Add a column in the migration that introduces the feature that fills it; Flyway makes that cheap. A column nothing sets ends up `NULL` or holding a fake default.
+
+**Name your constraints** (`CONSTRAINT users_email_key UNIQUE (email)`): errors and logs then say which rule broke, and code can map a specific one to a status (duplicate email → 409).
+
+## `CHECK` constraints
+```sql
+CONSTRAINT users_email_lowercase_chk CHECK (email = lower(email))
+full_name varchar(100) NOT NULL CHECK (btrim(full_name) <> '')   -- inline, auto-named
+```
+- Evaluated on **every `INSERT` and `UPDATE`**, against the new row. `false` → the whole statement fails: `new row for relation "users" violates check constraint "users_email_lowercase_chk"`. In Spring: `DataIntegrityViolationException`.
+- ⚠️ **`NULL` passes.** A `CHECK` rejects only an explicit `false`, and `lower(NULL)` is `NULL`. Pair it with `NOT NULL`.
+- **Sees only its own row**: it can't check other rows (use `UNIQUE`) or other tables (use foreign keys).
+- Adding one to an existing table first checks every existing row.
+- Useful functions: `lower()`, `btrim()` (trims both ends), `length()`. `<>` means "not equal".
+
+**Normalize in code, enforce in the database.** The service lowercases emails; `CHECK (email = lower(email))` makes a forgotten lowercase **fail loudly** instead of creating a duplicate. Alternatives for case-insensitive uniqueness: `citext` (an extension type; keeps the original casing; Hibernate's `ddl-auto: validate` expects `varchar`), or a unique index on `lower(email)` (every lookup must say `lower(email)` to use it).
+
+Postgres compares text **case-sensitively**: `'Ada@x.com' = 'ada@x.com'` is false.
+
+## `timestamptz` vs `timestamp`
+- `timestamptz`: an **absolute moment**, stored in UTC and shown in the session's time zone. Maps to `java.time.Instant`. Use it for "when did this happen".
+- `timestamp`: a wall-clock reading ("10:00") with no zone, so the same value means different moments in different places.
+- Neither stores a time zone name.
+
+## UUID primary keys
+| | `BIGINT` sequence | UUID v4 (random) | UUID v7 (time + random) |
+|---|---|---|---|
+| Size | 8 bytes | 16 bytes | 16 bytes |
+| Who generates | Only the database (a round trip per ID) | Anyone, no coordination | Anyone, no coordination |
+| Index inserts | At the end (fast) | Random positions: page splits, poor caching | At the end (fast) |
+| Guessable / leaks volume | Yes (enumeration) | No | No, but reveals creation time |
+
+- **Layout of v7:** 48-bit millisecond timestamp, 6 version/variant bits, 74 random bits. A clash needs two IDs in the same millisecond with the same 74 random bits: about 140 billion IDs in one millisecond for a 50% chance.
+- Postgres 17: `gen_random_uuid()` makes v4 only; `uuidv7()` arrives in Postgres 18. Here the application generates v7 (Hibernate `@UuidGenerator(style = VERSION_7)`).
+- The real-world cause of duplicate UUIDs is a badly seeded random generator (cloned VMs), not the math. The `PRIMARY KEY` rejects a duplicate rather than overwriting.
+- Unguessable IDs are an extra layer, not access control: every request still needs an authorization check.

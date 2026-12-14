@@ -11,7 +11,7 @@ The [journal](../distributed-ecommerce-journal.md) records *when* I learned thin
 | [architecture-docs.md](architecture-docs.md) | C4 model, Mermaid, ADRs | Week 1, Day 1 |
 | [java.md](java.md) | Records, interfaces, generics, `Optional`, streams, equality, nested classes, immutability, money, access modifiers, imports, checked vs unchecked exceptions | Week 1, Day 2 |
 | [docker.md](docker.md) | Images, containers, volumes, Compose, `.env`, healthchecks, init scripts | Week 1, Day 2 |
-| [postgres.md](postgres.md) | Roles, ownership, least privilege, `PUBLIC` default privileges, reading ACLs, `psql` variables | Week 1, Days 2–3 |
+| [postgres.md](postgres.md) | Roles, ownership, least privilege, `PUBLIC` default privileges, reading ACLs, `psql` variables, schema design, `CHECK` constraints, `timestamptz`, UUID primary keys (v4 vs v7) | Week 1, Days 2–3 |
 | [spring-boot.md](spring-boot.md) | Starters, auto-configuration, the BOM, reading startup failures, `application.yaml`, placeholders, where config lives, profiles, property precedence, validated configuration (`@ConfigurationProperties`), HikariCP, Actuator health, liveness vs readiness | Week 1, Day 5 |
 | [spring-core.md](spring-core.md) | IoC/DI, component scanning, stereotypes, `@Bean`, constructor injection, stateless singletons, request lifecycle, layers, thread-safe shared state, when to use interfaces, not swallowing exceptions | Week 1, Day 6 |
 | [rest-api.md](rest-api.md) | DTOs vs domain model, mass assignment, DTO naming and nesting, package layout, status codes, `ResponseEntity`, `Location`, Bean Validation, where validation belongs, error responses (`ProblemDetail`, `@RestControllerAdvice`, domain exceptions, what to log), modeling names | Week 2, Day 1 |
