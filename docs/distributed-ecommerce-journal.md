@@ -79,6 +79,7 @@ Status key: ⬜ Not started · 🟡 In progress · ✅ Done · 🔴 Blocked
 |---|---|---|---|---|
 | 1 | 2026-12-14 | Designed the `users` table on paper before writing any SQL: [users-db.md](db/users-db.md). Four columns for now (`id`, `email`, `full_name`, `created_at`); everything else arrives in a later migration with the feature that fills it. Application-generated UUIDv7 ids. Named constraints: unique email, `CHECK` that the email is lowercase, `CHECK` that the name isn't blank, `varchar` limits matching the API. Documented which layer enforces which rule for each way data can arrive. | **The database enforces invariants for every writer**, including scripts and bugs; the API validates input formats. Normalize in the service, then make the database **reject** un-normalized data so a bug fails loudly. A `CHECK` sees only its own row and passes on `NULL`, so it needs `NOT NULL` beside it. Design for today: Flyway makes adding columns cheap. UUIDv7 = time prefix + random bits: no coordination needed, effectively no clashes, index-friendly. | 40 min |
 | 2 | 2026-12-15 | Turned the design into a real table: `V1__create_users.sql`, applied by Flyway when users-service starts. Review confirmed the table matches [users-db.md](db/users-db.md), and four bad rows (duplicate email, uppercase email, blank name, `NULL` email) were each rejected by the expected rule. The API still uses the in-memory repository. Worked through how migrations behave in a team: public schemas, two people both creating V6, and a shared dev database. | Flyway records each applied version with a **checksum** in `flyway_schema_history` and runs only new files. **Never edit an applied migration:** databases that already ran it won't rerun it, so environments drift apart; the checksum is the alarm. **The schema isn't a secret; credentials and data are.** Unmerged migrations run only on a local database. Production changes go in small steps that work with both the old and new app version (**expand and contract**). | 1 h |
+| 3 | 2026-12-15 | Replaced the in-memory repository with JPA, so users survive a restart. `User` changed from a record to an `@Entity`, `UserRepository` now extends `JpaRepository`, and Hibernate generates the UUIDv7 ids. The API didn't change: the Postman collection passed without edits (17 requests, 43 assertions), and the controller and response needed only accessor renames. Known gap for Day 4: a duplicate or uppercase email is rejected by the database but returns a 500. | **JPA** is the standard, **Hibernate** does the work, **Spring Data JPA** writes the repository. An entity can't be a record, because Hibernate creates an empty object and then fills in its fields. A `protected` empty constructor is for Hibernate; the `public` one is for my code. Layers paid off: the storage changed and the API didn't. | 30–35 min |
 
 **Week summary:** _(end of the week)_
 
@@ -289,6 +290,23 @@ Use many unit tests, a focused set of slice tests per controller, and a few full
 
 *Follow-up an interviewer might ask:* "Isn't it risky to commit your schema to a public repo?" → No. The structure isn't a secret. Security comes from credentials, network access and authorization, so a system should stay safe even if an attacker has read all its code. Passwords and real user data must never be in a migration.
 
+### Week 3, Day 3: What's the difference between JPA, Hibernate and Spring Data JPA? What does an ORM give you, and what does it cost?
+
+*Answer:* they are three layers:
+1. **JPA** is the standard: annotations and interfaces (`@Entity`, `@Id`) that describe how a class maps to a table. It does nothing by itself.
+2. **Hibernate** is the library that implements it: it generates the SQL, runs it, and turns the returned rows into objects.
+3. **Spring Data JPA** sits on top and writes the repository implementation. I declare an interface extending `JpaRepository` and get `save`, `findById` and more.
+
+**What an ORM gives:** I work with objects instead of writing SQL and row-mapping code for every simple operation.
+
+**What it costs:** the SQL is hidden. It's harder to debug, especially with little JPA experience, and slow queries are easy to create without noticing. The classic case is **N+1**: loading 100 orders, then each order's items one by one, runs 101 queries. So log the SQL and check what actually runs.
+
+**When I'd use it:** for mostly simple create/read/update work. For SQL-heavy parts such as locking and conditional updates, explicit SQL is clearer.
+
+*In this project:* users-service uses Spring Data JPA; products and orders will use `JdbcClient` ([ADR-0003](adr/0003-hybrid-data-access.md)). Flyway owns the schema, and Hibernate only validates it.
+
+*Follow-up an interviewer might ask:* "Why can't a JPA entity be a Java record?" → Hibernate creates an empty object and then fills in its fields. A record has no empty constructor, and its fields are final. Records still suit DTOs.
+
 <!-- Template:
 ### Day N: <question>
 *Answer:* (core claim → trade-offs → how it applies in this project)
@@ -392,6 +410,8 @@ Significant decisions also get a full ADR in [docs/adr](adr/).
 | 2026-12-14 | Name every constraint; mirror the API's length and not-blank rules in the database (`varchar(254)`, `varchar(100)`, `CHECK (btrim(full_name) <> '')`) | Errors name the broken rule, and the service can map `users_email_key` to 409; rules hold for writers that skip the API | Postgres-generated names; `text` with no limits | |
 | 2026-12-14 | `timestamptz` for every point in time | Stores an absolute moment, exactly what `Instant` is; `timestamp` is a wall-clock reading with no zone | `timestamp` | |
 | 2026-12-15 | Sequential Flyway versions (`V1`, `V2`, …), applied when the service starts | Simple and readable, and I'm the only one adding migrations; startup migration suits a small service | Timestamp versions (better for teams working in parallel); a separate deployment step (better for large or slow migrations) | |
+| 2026-12-15 | One `User` class as both the JPA entity and the domain model | Simple, with no mapping code; DTOs already keep it out of the API | A separate `UserEntity` mapped to a `User` record (better isolation, more boilerplate) | |
+| 2026-12-15 | No setters on `User`; the id is set only by Hibernate | Nothing updates a user yet, so nothing can change one by accident | Generated getters and setters for every field | |
 | | | | | |
 
 ---
@@ -501,6 +521,12 @@ One-line definitions as a quick index. Full explanations are in [docs/notes](not
 | Schema drift | Environments that should have the same schema but don't, e.g. after editing an applied migration or changing a database by hand. | Why applied migrations are never edited | 3 |
 | Expand and contract | Changing a schema in small steps so the old and new app versions both keep working: add, write both, copy, switch, remove. | Future column renames | 3 |
 | Security through obscurity | Relying on hidden details for safety. Real protection comes from credentials, network access and authorization. | Why a public schema is fine | 3 |
+| ORM | Object-relational mapper: turns objects into rows and back, like Prisma or Sequelize. | Hibernate in users-service | 3 |
+| JPA | The Java standard for ORMs: annotations and interfaces, no implementation. | `@Entity`, `@Id` on `User` | 3 |
+| Hibernate | The library that implements JPA: generates and runs the SQL, and builds objects from rows. | Inserts into `users` | 3 |
+| Spring Data JPA | Writes the repository implementation at startup from an interface. | `UserRepository extends JpaRepository<User, UUID>` | 3 |
+| Entity | A class mapped to a table; one object is one row, identified by its `@Id`. | `User` | 3 |
+| N+1 problem | One query loads a list, then one more runs for each item in it. A common hidden cost of ORMs. | To watch for with relationships | 3 |
 | | | | |
 
 Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking, cache-aside, idempotency, transactional outbox, circuit breaker, consumer groups, DLQ, RED metrics, distributed tracing, saga, CQRS.
@@ -663,4 +689,4 @@ Read alongside the week that uses it, not all up front.
 
 ---
 
-_Last updated: 2026-12-15 · Current: Week 3, Day 2 done → next: Week 3, Day 3 (JPA entity and Spring Data repository, replacing the in-memory one). Optional follow-ups: a 500 test proving internals stay hidden; load Mockito as a Java agent. Fill in post #1's reactions and post #2's numbers in the archive._
+_Last updated: 2026-12-15 · Current: Week 3, Day 3 done → next: Week 3, Day 4 (save emails in lowercase; duplicate email → 409). Optional follow-ups: a 500 test proving internals stay hidden; load Mockito as a Java agent. Fill in post #1's reactions and post #2's numbers in the archive._
