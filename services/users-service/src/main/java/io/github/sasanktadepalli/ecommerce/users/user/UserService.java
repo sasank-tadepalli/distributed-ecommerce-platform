@@ -18,7 +18,6 @@ public class UserService {
 
     public User create(CreateUserRequest createUserRequest) {
         User user = new User(
-                UUID.randomUUID(),
                 createUserRequest.email(),
                 createUserRequest.fullName(),
                 Instant.now(clock)

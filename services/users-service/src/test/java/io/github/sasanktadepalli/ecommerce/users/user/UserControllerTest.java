@@ -7,6 +7,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 import java.time.Instant;
@@ -29,8 +30,9 @@ class UserControllerTest {
     void getById_existingUser_returns200WithUser() {
         // Arrange
         UUID id = UUID.randomUUID();
-        User user = new User(id, "ada@example.com", "Ada Lovelace",
+        User user = new User("ada@example.com", "Ada Lovelace",
                 Instant.parse("2026-01-01T00:00:00Z"));
+        ReflectionTestUtils.setField(user, "id", id);
         given(userService.getById(id)).willReturn(user);
 
         // Act + Assert
@@ -56,8 +58,9 @@ class UserControllerTest {
     void create_validRequest_returns201WithLocation() {
         // Arrange
         UUID id = UUID.randomUUID();
-        User user = new User(id, "ada@example.com", "Ada Lovelace",
+        User user = new User("ada@example.com", "Ada Lovelace",
                 Instant.parse("2026-01-01T00:00:00Z"));
+        ReflectionTestUtils.setField(user, "id", id);
         CreateUserRequest request = new CreateUserRequest("ada@example.com", "Ada Lovelace");
         given(userService.create(request)).willReturn(user);
         String json = """

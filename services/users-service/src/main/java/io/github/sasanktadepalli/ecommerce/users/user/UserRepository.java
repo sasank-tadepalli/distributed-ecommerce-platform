@@ -1,9 +1,8 @@
 package io.github.sasanktadepalli.ecommerce.users.user;
 
-import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+
 import java.util.UUID;
 
-public interface UserRepository {
-    User save(User user);
-    Optional<User> findById(UUID id);
+public interface UserRepository extends JpaRepository<User, UUID> {
 }

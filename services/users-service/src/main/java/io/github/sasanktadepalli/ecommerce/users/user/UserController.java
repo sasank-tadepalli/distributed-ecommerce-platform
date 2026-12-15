@@ -27,7 +27,7 @@ public class UserController {
         User user = userService.create(createUserRequest);
         UserResponse userResponse = UserResponse.from(user);
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
-                .path("/{id}").buildAndExpand(user.id()).toUri();
+                .path("/{id}").buildAndExpand(user.getId()).toUri();
         return ResponseEntity.created(location).body(userResponse);
     }
 
