@@ -41,3 +41,42 @@ At large scale, teams often avoid heavy ORMs in hot paths and prefer explicit SQ
 Services share contracts, not implementations, so each can choose its own data access (ADR-0001). Details in the roadmap's "Data access per service" and [ADR-0003](../adr/0003-hybrid-data-access.md).
 
 What stays the same in both styles: **Flyway owns the schema** (JPA runs with `ddl-auto=validate`, never `update`), `@Transactional` works the same over JPA and JDBC, and the service layer only sees a repository interface.
+
+## JPA in practice (users-service)
+
+| Name | What it is |
+|---|---|
+| **JPA** | The standard: annotations and interfaces, no implementation |
+| **Hibernate** | Implements JPA: generates and runs SQL, turns rows into objects |
+| **Spring Data JPA** | Writes the repository implementation from an interface, on top of Hibernate |
+
+### Writing an entity
+```java
+@Entity
+@Table(name = "users")
+public class User {
+    @Id
+    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)   // Hibernate sets the id on save
+    private UUID id;
+    private String email;
+    private String fullName;        // maps to full_name automatically
+    private Instant createdAt;
+
+    protected User() { }            // for Hibernate only
+    public User(String email, String fullName, Instant createdAt) { … }   // for my code; no id
+    // getters, no setters
+}
+
+public interface UserRepository extends JpaRepository<User, UUID> { }    // entity, id type
+```
+- **An entity can't be a record.** Hibernate creates an empty object and then fills in its fields; a record has no empty constructor and its fields are final. DTOs stay records.
+- **The empty constructor is `protected`** to signal "not for application code". The other one is `public`.
+- **No setters until something needs them,** so nothing changes an entity by accident.
+- **The id is `null` until the entity is saved.** In tests that need one: `ReflectionTestUtils.setField(user, "id", id)`.
+- Flyway creates the table; `ddl-auto: validate` makes Hibernate check that the entity matches it at startup.
+
+### What it costs
+The SQL is hidden, so check it: `spring.jpa.show-sql=true` prints each statement (for local use). Watch for **N+1**: one query for a list, then one more per item.
+
+### Constraint violations
+If a row breaks a database rule, the save fails with `DataIntegrityViolationException`. Unhandled, it reaches the catch-all handler and becomes a 500.
