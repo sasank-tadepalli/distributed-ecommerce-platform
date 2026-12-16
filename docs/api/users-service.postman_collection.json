@@ -71,7 +71,8 @@
                   "const body = pm.response.json();",
                   "pm.test(\"Location points at the new user\", () => pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/api/v1/users/\" + body.id));",
                   "pm.test(\"body has id and createdAt\", () => { pm.expect(body.id).to.be.a(\"string\"); pm.expect(body.createdAt).to.be.a(\"string\"); });",
-                  "pm.environment.set(\"userId\", body.id);"
+                  "pm.environment.set(\"userId\", body.id);",
+                  "pm.environment.set(\"userEmail\", body.email);"
                 ]
               }
             }
@@ -82,6 +83,64 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"user-{{$guid}}@example.com\",\n  \"fullName\": \"Sasank T\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Uppercase email saved in lowercase → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "const email = pm.response.json().email;",
+                  "pm.test(\"email is lowercase\", () => pm.expect(email).to.eql(email.toLowerCase()));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{usersApi}}/users",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"USER-{{$guid}}@Example.com\",\n  \"fullName\": \"Upper Case\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Duplicate email → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"is a problem detail\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                  "pm.test(\"detail explains the conflict\", () => pm.expect(pm.response.json().detail).to.eql(\"Email is already in use\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{usersApi}}/users",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"fullName\": \"Duplicate\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
