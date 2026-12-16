@@ -13,6 +13,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import java.time.Instant;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -98,5 +99,27 @@ class UserControllerTest {
                 .bodyJson().extractingPath("$.errors[0].field").isEqualTo("email");
 
         then(userService).shouldHaveNoInteractions();
+    }
+
+    @Test
+    void create_duplicateEmail_returns409ProblemDetail() {
+        // Arrange
+        String json = """
+                {
+                  "fullName": "Ada Lovelace",
+                  "email": "Ada@example.com"
+                }
+                """;
+        given(userService.create(any()))
+                .willThrow(new EmailAlreadyUsedException(new RuntimeException("duplicate")));
+
+        // Act + Assert
+        assertThat(
+                mvc.post().uri("/api/v1/users")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .hasStatus(HttpStatus.CONFLICT)
+                .hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .bodyJson().extractingPath("$.detail").isEqualTo("Email is already in use");
     }
 }

@@ -1,5 +1,6 @@
 package io.github.sasanktadepalli.ecommerce.users.error;
 
+import io.github.sasanktadepalli.ecommerce.users.user.EmailAlreadyUsedException;
 import io.github.sasanktadepalli.ecommerce.users.user.UserNotFoundException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -35,6 +36,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(UserNotFoundException.class)
     protected ProblemDetail handleUserNotFoundException(UserNotFoundException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(EmailAlreadyUsedException.class)
+    protected ProblemDetail handleEmailAlreadyUsedException(EmailAlreadyUsedException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
     }
 
     @ExceptionHandler(Exception.class)
