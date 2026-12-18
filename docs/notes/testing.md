@@ -80,6 +80,44 @@ Break the **code** on purpose (e.g. return `"oops"`), run the test, read the fai
 
 **Test pyramid:** many unit tests, a focused set of slice tests, a few integration tests for critical paths.
 
+## Service unit tests with a mocked repository
+No Spring, no database: Mockito creates the repository, and the test builds the service with `new`.
+```java
+@ExtendWith(MockitoExtension.class)            // turns on @Mock
+class UserServiceTest {
+    @Mock private UserRepository userRepository;
+    private UserService userService;
+
+    @BeforeEach                                // runs before every test
+    void setUp() {
+        userService = new UserService(userRepository,
+                Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC));
+    }
+
+    @Test
+    void create_uppercaseEmailWithSpaces_savesNormalizedEmail() {
+        given(userRepository.saveAndFlush(any())).willAnswer(returnsFirstArg());   // echo back what was saved
+        User user = userService.create(new CreateUserRequest("  Ada@Example.com ", "Ada Lovelace"));
+        assertThat(user.getEmail()).isEqualTo("ada@example.com");
+    }
+
+    @Test
+    void create_duplicateEmail_throwsEmailAlreadyUsedException() {
+        var cause = new ConstraintViolationException("dup", new SQLException(), "users_email_key");
+        given(userRepository.saveAndFlush(any())).willThrow(new DataIntegrityViolationException("dup", cause));
+        assertThatThrownBy(() -> userService.create(new CreateUserRequest("ada@example.com", "Ada")))
+                .isInstanceOf(EmailAlreadyUsedException.class);
+    }
+}
+```
+- `returnsFirstArg()` (`org.mockito.AdditionalAnswers`) returns the argument, so you can inspect what the service tried to save.
+- `willThrow(...)` makes the mock fail exactly as the real dependency would.
+- `assertThatThrownBy(() -> …)` checks an exception; `.isSameAs(original)` proves it was rethrown unchanged.
+- **Write expected values literally** (`"ada@example.com"`). Computing them with the same code as production means a bug is on both sides and the test still passes.
+- **Test the "other" branch too:** a different constraint must *not* become the domain error.
+- **Is a check really tested?** Remove or break it, run the tests, and see whether one fails. (Tools automate this as *mutation testing*.)
+- **Copy setup, not assertions:** `shouldHaveNoInteractions()` fits a 400 that stops before the service, not a 409 that the service itself reports.
+
 ## Controller slice tests (`@WebMvcTest`)
 ```java
 @WebMvcTest(UserController.class)        // only this controller + MVC, advice, Jackson, validation

@@ -79,4 +79,82 @@ public interface UserRepository extends JpaRepository<User, UUID> { }    // enti
 The SQL is hidden, so check it: `spring.jpa.show-sql=true` prints each statement (for local use). Watch for **N+1**: one query for a list, then one more per item.
 
 ### Constraint violations
-If a row breaks a database rule, the save fails with `DataIntegrityViolationException`. Unhandled, it reaches the catch-all handler and becomes a 500.
+If a row breaks a database rule, the save fails with `DataIntegrityViolationException` (Spring). Its cause, Hibernate's `ConstraintViolationException` (`org.hibernate.exception`, not the `jakarta.validation` one), names the constraint. Unhandled, it reaches the catch-all handler and becomes a 500.
+
+**Turning one constraint into a domain error** (duplicate email → 409):
+```java
+try {
+    return userRepository.saveAndFlush(user);
+} catch (DataIntegrityViolationException ex) {
+    if (ex.getCause() instanceof ConstraintViolationException violation
+            && "users_email_key".equals(violation.getConstraintName())) {
+        throw new EmailAlreadyUsedException(ex);     // keep the cause for the logs
+    }
+    throw ex;                                        // any other rule: still a 500
+}
+```
+- **Let the database decide.** A "does it exist?" query first is a check-then-act race: two requests can both see "no".
+- **Check the constraint name**, not just the exception type: a blank name breaks a rule too.
+
+### `save` vs `saveAndFlush`
+| Step | What happens |
+|---|---|
+| `save` | Queues the change in Hibernate |
+| **flush** | Sends the queued SQL; the database checks constraints now |
+| **commit** | Flushes what's left, then makes it permanent |
+
+The constraint error appears at the flush. Inside a `@Transactional` method, `save` only queues the insert, which runs at commit, after the method returns, so a `catch` around `save` never fires. `saveAndFlush` sends it on that line. Flushing isn't committing: a later failure can still roll it back. Don't flush everywhere; batching is faster.
+
+### Where the commit happens, and where an error can be caught
+`@Transactional` works through a **proxy**: Spring puts a stand-in object in front of `UserService`. Callers talk to the proxy, which starts the transaction, calls the real method, and **commits after it returns**.
+
+```text
+controller ──calls──▶ [proxy: begin] ──▶ UserService.create() ──returns──▶ [proxy: commit] ──▶ back to controller
+                                         ↑ a catch in here misses            ↑ a queued insert
+                                           a commit-time error                 fails here
+```
+
+So an error raised at commit can be caught only **outside** the method, around the call:
+
+```java
+// in the controller (or any caller)
+try {
+    userService.create(request);              // the commit runs inside this call, in the proxy
+} catch (DataIntegrityViolationException ex) {
+    // reached: the failed commit is thrown out of the call
+}
+```
+
+Spring's `JpaTransactionManager` translates a failed commit, so a constraint violation usually arrives as `DataIntegrityViolationException` here too.
+
+### Three places to turn a constraint violation into a 409
+
+| Where | How | Trade-off |
+|---|---|---|
+| **In the service, with `saveAndFlush`** (this project) | `try/catch` around `saveAndFlush`, throw `EmailAlreadyUsedException` | The service owns the rule and every caller gets the domain exception; one extra explicit flush |
+| Around the call, in each caller | `try/catch` around `userService.create(...)` | Database details (`users_email_key`) leak into the web layer, and every caller (controller, Kafka consumer, job) repeats the `catch` |
+| In `GlobalExceptionHandler` | `@ExceptionHandler(DataIntegrityViolationException.class)`, mapping constraint names to statuses | No `try/catch` in services; the web layer must know constraint names, and non-HTTP callers get no domain exception |
+
+**Non-HTTP callers never reach the web layer.** `GlobalExceptionHandler` is part of Spring MVC, so it only handles errors from HTTP requests. A Kafka consumer calls the service directly:
+
+```text
+HTTP:   request → DispatcherServlet → controller → service ─✗─▶ GlobalExceptionHandler → 409
+Kafka:  message → @KafkaListener ──────────────▶ service ─✗─▶ (no web layer involved)
+```
+
+If the mapping lives in the web layer, the consumer gets a raw `DataIntegrityViolationException` and must repeat the constraint-name check. If it lives in the service, the consumer gets `EmailAlreadyUsedException` and can act on it. That matters because consumers **retry** failures by default and then send them to a dead-letter queue (Week 13). A duplicate isn't temporary, so retrying is pointless: the consumer should treat "already exists" as done and retry only other errors (an **idempotent consumer**).
+
+**Rule:** the service translates database errors into business meaning, because every caller passes through it. Each entry point then translates that meaning for itself: HTTP → 409, Kafka → skip or retry.
+
+### Why the service catches with `saveAndFlush`
+- **The error appears on the line that caused it.** With plain `save`, the SQL waits for the next flush, which happens at commit **or before certain queries** (Hibernate flushes so a query sees pending changes). The duplicate error could then surface on an unrelated later line, such as a `findBy…` call.
+- **The meaning stays with the owner.** Only the service knows that `users_email_key` means "email already in use".
+- **It keeps working when `@Transactional` is added** (Week 5), unlike a `catch` around plain `save`.
+
+### After a constraint error, the transaction is finished
+Postgres marks the transaction as failed. Any further SQL in it is refused (`current transaction is aborted, commands ignored until end of transaction block`), and Spring rolls it back. You can catch the error to **report** it, but you can't carry on with more database work in the same transaction. To keep going, the work would need a separate transaction.
+
+### Related trap: calling your own `@Transactional` method
+The proxy only sees calls that come **from outside** the class. If `UserService` calls another of its own `@Transactional` methods (`this.other()`), the call never passes through the proxy, so no transaction starts there. Covered properly in Week 5.
+
+> 🎯 **Interview:** "Why didn't my `catch` around `save` fire?" → The insert was only queued. It ran at commit, which happens in the proxy after the method returns. Use `saveAndFlush` to get the error on that line, or catch around the call from outside.
