@@ -1,10 +1,8 @@
 package io.github.sasanktadepalli.ecommerce.users;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
-class UsersServiceApplicationTests {
+class UsersServiceApplicationTests extends PostgresIntegrationTest {
 
 	@Test
 	void contextLoads() {

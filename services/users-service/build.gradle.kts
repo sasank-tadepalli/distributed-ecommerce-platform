@@ -30,6 +30,8 @@ dependencies {
 	testImplementation(libs.spring.boot.flyway.test)
 	testImplementation(libs.spring.boot.validation.test)
 	testImplementation(libs.spring.boot.webmvc.test)
+	testImplementation(libs.spring.boot.testcontainers)
+	testImplementation(libs.testcontainers.postgresql)
 	testRuntimeOnly(libs.junit.platform.launcher)
 }
 
