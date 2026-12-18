@@ -66,7 +66,7 @@ Node equivalent: `jest.useFakeTimers().setSystemTime(...)`, but Java passes the 
 ./gradlew :services:users-service:test                               # everything
 ```
 - Gradle prints almost nothing on success. Details: `services/users-service/build/reports/tests/test/index.html`.
-- ⚠️ The generated `contextLoads` test starts the **whole app** (`@SpringBootTest`), so it needs Postgres running and `USERS_DB_PASSWORD` set. Fixed properly with Testcontainers in Week 3.
+- Tests that start the whole app (`contextLoads`, integration tests) need **Docker running**: they start their own Postgres with Testcontainers. They don't need `make up` or `.env`.
 
 ## See it fail first
 Break the **code** on purpose (e.g. return `"oops"`), run the test, read the failure, then undo. Breaking the code is better than changing the expected value, because it proves the test notices a real bug. **A test you've never seen fail proves nothing.**
@@ -153,6 +153,46 @@ Boot 4 imports: `org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest`,
 - **What a mocked controller test can't catch:** anything behind the mock: service logic, SQL, constraints, transactions, configuration, or a mock that behaves differently from the real service.
 
 **Reading a `MockMvcTester` failure:** on failure it prints the full request and response (`MockHttpServletRequest` / `MockHttpServletResponse`), like `curl -i`. The `Mockito is currently self-attaching…` warning is harmless for now; it goes away when Mockito is loaded as a Java agent (a small build change, later).
+
+## Integration tests with Testcontainers
+Testcontainers starts a real Postgres in Docker from the test, on a random free port, and removes it afterwards. A helper container, **Ryuk**, cleans up even if the run crashes.
+
+**Why a real database:** mocks only repeat assumptions (a renamed constraint would still "pass"), and H2 isn't Postgres (functions, `timestamptz`, error details differ). Every run also applies the Flyway migrations to an empty database. **Cost:** Docker is required (locally and in CI), and tests take seconds instead of milliseconds.
+
+**Shared base class:**
+```java
+@SpringBootTest
+public abstract class PostgresIntegrationTest {            // abstract: only extended, never run
+
+    static final PostgreSQLContainer postgres =            // org.testcontainers.postgresql (Testcontainers 2)
+            new PostgreSQLContainer("postgres:17-alpine");  // same image as docker-compose
+
+    static {
+        postgres.start();                                   // once per test run, shared by all subclasses
+    }
+
+    @DynamicPropertySource                                   // set properties once the port is known
+    static void databaseProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("users.db.password", postgres::getPassword);
+    }
+}
+```
+- Dependencies: `spring-boot-testcontainers` and `testcontainers-postgresql`, no versions (the Boot BOM manages them). `testcontainers-junit-jupiter` is only needed for the `@Testcontainers`/`@Container` annotations.
+- **One container for all classes:** the `static` block runs once, and Spring caches the app context, so later test classes start almost instantly. `@Container` on a field would restart it per class.
+- **`users.db.password`, not `spring.datasource.password`:** the custom `DataSourceConfig` takes the password from the validated record. For the same reason, Boot's `@ServiceConnection` shortcut isn't used here.
+
+**Clean up shared data:**
+```java
+@AfterEach
+void clearDatabase() {
+    userRepository.deleteAll();
+}
+```
+Without it, rows from one test break the next (the duplicate test failed when this was disabled). Avoid `@Transactional` test rollback here: the test would never commit, and some errors only appear at commit.
+
+**Prove independence:** `make down`, then `./gradlew :services:users-service:test` with no `.env` loaded. Still green → the tests bring their own database.
 
 ## Postman collections (manual and smoke tests)
 Collections live in [`docs/api/`](../api/), one per service. **Rule:** every endpoint change updates its collection (pass + fail cases), and it must run green. Java tests remain the real automated tests; Postman is for exploring, smoke-testing a running stack and demos.
