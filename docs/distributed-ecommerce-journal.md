@@ -460,6 +460,7 @@ Significant decisions also get a full ADR in [docs/adr](adr/).
 | 2026-12-18 | Integration tests use Testcontainers with `postgres:17-alpine`, one container shared by all test classes (started in a `static` block of an abstract base class) | Real Postgres behaviour; the same version as Compose; one container start per test run, and Spring reuses the app context | H2 in memory (not Postgres); mocks only; a new container per test class (slower) | |
 | 2026-12-18 | Point the app at the container with `@DynamicPropertySource`, setting `spring.datasource.url`, `spring.datasource.username` and `users.db.password` | Works with the custom `DataSourceConfig`, which takes the password from the validated `users.db` record | `@ServiceConnection` (Boot's newer shortcut; it isn't wired into my custom `DataSourceConfig`) | |
 | 2026-12-18 | Clean up with `@AfterEach` `deleteAll()`, not `@Transactional` test rollback | Tests commit like production, so commit-time errors stay visible | `@Transactional` on test classes | |
+| 2026-12-18 | Move JPA relationships and N+1 from Week 3 to Week 4, and `@Transactional`/propagation to Week 5; Week 3 Day 6 becomes a catch-up session | `users` has nothing to relate to until roles (Week 4), and nothing needs a transaction until the audit log (Week 5); concepts stick better when the code needs them | Teaching them now with artificial examples | |
 | | | | | |
 
 ---
