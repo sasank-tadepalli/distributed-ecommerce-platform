@@ -81,6 +81,7 @@ Status key: ⬜ Not started · 🟡 In progress · ✅ Done · 🔴 Blocked
 | 2 | 2026-12-15 | Turned the design into a real table: `V1__create_users.sql`, applied by Flyway when users-service starts. Review confirmed the table matches [users-db.md](db/users-db.md), and four bad rows (duplicate email, uppercase email, blank name, `NULL` email) were each rejected by the expected rule. The API still uses the in-memory repository. Worked through how migrations behave in a team: public schemas, two people both creating V6, and a shared dev database. | Flyway records each applied version with a **checksum** in `flyway_schema_history` and runs only new files. **Never edit an applied migration:** databases that already ran it won't rerun it, so environments drift apart; the checksum is the alarm. **The schema isn't a secret; credentials and data are.** Unmerged migrations run only on a local database. Production changes go in small steps that work with both the old and new app version (**expand and contract**). | 1 h |
 | 3 | 2026-12-15 | Replaced the in-memory repository with JPA, so users survive a restart. `User` changed from a record to an `@Entity`, `UserRepository` now extends `JpaRepository`, and Hibernate generates the UUIDv7 ids. The API didn't change: the Postman collection passed without edits (17 requests, 43 assertions), and the controller and response needed only accessor renames. Known gap for Day 4: a duplicate or uppercase email is rejected by the database but returns a 500. | **JPA** is the standard, **Hibernate** does the work, **Spring Data JPA** writes the repository. An entity can't be a record, because Hibernate creates an empty object and then fills in its fields. A `protected` empty constructor is for Hibernate; the `public` one is for my code. Layers paid off: the storage changed and the API didn't. | 30–35 min |
 | 4 | 2026-12-16 → 18 | Fixed the two 500s left by Day 3. `UserService` trims and lowercases emails (`Locale.ROOT`) and saves with `saveAndFlush`; a violation of `users_email_key` becomes `EmailAlreadyUsedException`, returned as a **409** problem detail, while any other broken rule is rethrown. Wrote my first service unit tests (a mocked repository, no Spring) and a controller test for the 409. Claude added uppercase and duplicate cases to Postman (19 requests, 48 assertions). | **Let the database decide:** check-then-save is a race; the `UNIQUE` constraint is the only safe check. Check the **constraint name**, since other rules break too. Hibernate sends SQL at **flush**, so `saveAndFlush` keeps the error inside my `try` even within a transaction. A test whose expected value is computed with the same code proves nothing. Removing a check and rerunning the tests shows whether they'd notice. | 1.5 h |
+| 5 | 2026-12-18 | Added Testcontainers: tests start their own Postgres 17 container, Flyway migrates it, and `@DynamicPropertySource` points the app at it. A shared base class (`PostgresIntegrationTest`) starts one container for all integration tests. `contextLoads` uses it, and `UserServiceIntegrationTest` proves normalization, the real `users_email_key` duplicate and the other-violation branch against the real database. With my own database stopped and no `.env`, all 13 tests pass. | **Mocks repeat my assumptions; a real database checks them.** H2 isn't Postgres, so it can't prove Postgres behaviour. Every test run also migrates an empty database, catching broken migrations early. Shared state needs cleanup: without `@AfterEach`, the duplicate test failed because of a leftover row. Cost: Docker everywhere and slower tests, so keep most tests as fast unit tests. | 1 h |
 
 **Week summary:** _(end of the week)_
 
@@ -324,6 +325,27 @@ Use many unit tests, a focused set of slice tests per controller, and a few full
 
 *Follow-up an interviewer might ask:* "Doesn't a 409 reveal that the email has an account?" → Yes, it allows **user enumeration**. Sign-up forms often accept that trade-off for usability, but login and password reset must give the same response whether or not the account exists.
 
+### Week 3, Day 5: Why test against a real database with Testcontainers instead of mocks or an in-memory database like H2? What does it cost?
+
+*Answer:* because the database is part of the behaviour I'm testing.
+
+**Mocks only repeat my assumptions.** My unit test told the mocked repository to throw a violation of `users_email_key`. If a later migration renamed that constraint, the unit test would still pass and production would return 500s. Only a real database can prove the constraint, the SQL and the mapping actually match.
+
+**H2 is a different database pretending to be Postgres.** Functions, types (`timestamptz`), constraint behaviour and error details differ, so a test can pass on H2 and fail in production. Testcontainers runs the same image as production, `postgres:17-alpine`.
+
+**A bonus:** every run applies the Flyway migrations to an empty database, so a broken migration fails the tests instead of a deployment.
+
+**The cost:**
+- Docker is required, locally and in CI.
+- Tests are slower: seconds to start a container, versus milliseconds for a mock.
+- Tests share one database, so each must clean up after itself, or tests start depending on each other's leftovers.
+
+So I keep many fast unit tests for logic and a few integration tests for what only the real database can prove (the test pyramid).
+
+*In this project:* `PostgresIntegrationTest` starts one container for all integration tests; `UserServiceIntegrationTest` covers normalization, duplicates and other violations; `@AfterEach` deletes the rows. The whole suite needs no `.env` and no running database.
+
+*Follow-up an interviewer might ask:* "Why not roll back each test with `@Transactional`?" → The test would never commit, and some errors only appear at commit. Deleting the rows after each test tests the real behaviour.
+
 <!-- Template:
 ### Day N: <question>
 *Answer:* (core claim → trade-offs → how it applies in this project)
@@ -365,6 +387,7 @@ Every bug, confusing error and "why doesn't this work" moment goes here.
 | 2026-12-13 | Running the whole suite: `contextLoads()` failed with *"Connection to localhost:5432 refused"* | `@SpringBootTest` starts the full app, which needs Postgres, and the containers weren't running. The four slice tests passed, because they don't touch the database. | `make up` before running the full suite. Testcontainers (Week 3) will start a database for the test automatically. | A test that depends on something outside the build fails for reasons unrelated to the code. Slices avoid that; integration tests should bring their own dependencies. |
 | 2026-12-16 | The new 409 controller test failed with `NoInteractionsWanted`, pointing at `UserController.create` | I copied `then(userService).shouldHaveNoInteractions()` from the 400 test. There, validation stops the request before the service is called. Here the service **is** called: it's the part that reports the duplicate. | Deleted that line. | Copy a test's setup, but think about each assertion again: it encodes what *this* scenario should do. |
 | 2026-12-18 | Review experiment: removing the `users_email_key` name check from `UserService` left every test passing | No test covered "some other rule broke". Without the check, a blank name would have been reported as "Email is already in use". | Added `create_otherConstraintViolation_rethrowsOriginalException`; with the check removed, it fails. | Tests prove only what they cover. Deleting or breaking a line on purpose shows whether the tests notice. |
+| 2026-12-18 | Review experiment: disabling the `@AfterEach` cleanup in `UserServiceIntegrationTest` made the duplicate test fail | All integration tests share one database. The row from the first test (`ada@example.com`) was still there, so the duplicate test's first insert failed too. | Kept `userRepository.deleteAll()` in `@AfterEach`. | Tests that share state must clean it up, or they pass or fail depending on the order they run in. |
 | | | | | |
 
 ---
@@ -434,6 +457,9 @@ Significant decisions also get a full ADR in [docs/adr](adr/).
 | 2026-12-16 | Duplicates are detected by the `UNIQUE` constraint alone, with no "does it exist?" query first | A pre-check is a race and adds a query; the constraint is the real guarantee | A pre-check plus the constraint | |
 | 2026-12-16 | `saveAndFlush` in `create` | The error must happen inside the `try`, including once `create` becomes `@Transactional` (Week 5) | `save` (works today only because there's no surrounding transaction) | |
 | 2026-12-16 | Lowercase with `Locale.ROOT`; keep the original exception as the cause of `EmailAlreadyUsedException` | Lowercasing depends on the machine's language (Turkish `I`); the cause keeps the real reason in logs | `toLowerCase()` with the default locale; a new exception without a cause | |
+| 2026-12-18 | Integration tests use Testcontainers with `postgres:17-alpine`, one container shared by all test classes (started in a `static` block of an abstract base class) | Real Postgres behaviour; the same version as Compose; one container start per test run, and Spring reuses the app context | H2 in memory (not Postgres); mocks only; a new container per test class (slower) | |
+| 2026-12-18 | Point the app at the container with `@DynamicPropertySource`, setting `spring.datasource.url`, `spring.datasource.username` and `users.db.password` | Works with the custom `DataSourceConfig`, which takes the password from the validated `users.db` record | `@ServiceConnection` (Boot's newer shortcut; it isn't wired into my custom `DataSourceConfig`) | |
+| 2026-12-18 | Clean up with `@AfterEach` `deleteAll()`, not `@Transactional` test rollback | Tests commit like production, so commit-time errors stay visible | `@Transactional` on test classes | |
 | | | | | |
 
 ---
@@ -553,6 +579,11 @@ One-line definitions as a quick index. Full explanations are in [docs/notes](not
 | `DataIntegrityViolationException` | Spring's exception for a broken database rule; its cause says which constraint. | Duplicate email | 3 |
 | `@BeforeEach` | A JUnit method that runs before every test in the class, for shared setup. | `UserServiceTest` | 3 |
 | User enumeration | Learning whether an account exists from how the system responds. | The 409 on sign-up | 3 |
+| Testcontainers | A Java library that starts real services (Postgres, Kafka…) in Docker from a test and removes them afterwards. | `PostgresIntegrationTest` | 3 |
+| Integration test | Tests several real parts together (here: Spring, Hibernate, Flyway and Postgres), unlike a unit test with mocks. | `UserServiceIntegrationTest` | 3 |
+| `@DynamicPropertySource` | Sets Spring properties when the test starts, for values only known then, like a container's random port. | Database URL in tests | 3 |
+| Ryuk | Testcontainers' helper container that removes test containers even if the test run crashes. | Seen in the test logs | 3 |
+| `abstract` class | A class that can't be created by itself, only extended; shares setup across subclasses. | `PostgresIntegrationTest` | 3 |
 | | | | |
 
 Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking, cache-aside, idempotency, transactional outbox, circuit breaker, consumer groups, DLQ, RED metrics, distributed tracing, saga, CQRS.
@@ -715,4 +746,4 @@ Read alongside the week that uses it, not all up front.
 
 ---
 
-_Last updated: 2026-12-18 · Current: Week 3, Day 4 done → next: Week 3, Day 5 (Testcontainers: integration tests against a real Postgres started by the test). Optional follow-ups: a 500 test proving internals stay hidden; load Mockito as a Java agent. Fill in post #1's reactions and post #2's numbers in the archive._
+_Last updated: 2026-12-18 · Current: Week 3, Day 5 done → next: Week 3 wrap-up (week summary and LinkedIn post #3). Optional follow-ups: a 500 test proving internals stay hidden; load Mockito as a Java agent. Fill in post #1's reactions and post #2's numbers in the archive._
