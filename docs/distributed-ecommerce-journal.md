@@ -80,6 +80,7 @@ Status key: ⬜ Not started · 🟡 In progress · ✅ Done · 🔴 Blocked
 | 1 | 2026-12-14 | Designed the `users` table on paper before writing any SQL: [users-db.md](db/users-db.md). Four columns for now (`id`, `email`, `full_name`, `created_at`); everything else arrives in a later migration with the feature that fills it. Application-generated UUIDv7 ids. Named constraints: unique email, `CHECK` that the email is lowercase, `CHECK` that the name isn't blank, `varchar` limits matching the API. Documented which layer enforces which rule for each way data can arrive. | **The database enforces invariants for every writer**, including scripts and bugs; the API validates input formats. Normalize in the service, then make the database **reject** un-normalized data so a bug fails loudly. A `CHECK` sees only its own row and passes on `NULL`, so it needs `NOT NULL` beside it. Design for today: Flyway makes adding columns cheap. UUIDv7 = time prefix + random bits: no coordination needed, effectively no clashes, index-friendly. | 40 min |
 | 2 | 2026-12-15 | Turned the design into a real table: `V1__create_users.sql`, applied by Flyway when users-service starts. Review confirmed the table matches [users-db.md](db/users-db.md), and four bad rows (duplicate email, uppercase email, blank name, `NULL` email) were each rejected by the expected rule. The API still uses the in-memory repository. Worked through how migrations behave in a team: public schemas, two people both creating V6, and a shared dev database. | Flyway records each applied version with a **checksum** in `flyway_schema_history` and runs only new files. **Never edit an applied migration:** databases that already ran it won't rerun it, so environments drift apart; the checksum is the alarm. **The schema isn't a secret; credentials and data are.** Unmerged migrations run only on a local database. Production changes go in small steps that work with both the old and new app version (**expand and contract**). | 1 h |
 | 3 | 2026-12-15 | Replaced the in-memory repository with JPA, so users survive a restart. `User` changed from a record to an `@Entity`, `UserRepository` now extends `JpaRepository`, and Hibernate generates the UUIDv7 ids. The API didn't change: the Postman collection passed without edits (17 requests, 43 assertions), and the controller and response needed only accessor renames. Known gap for Day 4: a duplicate or uppercase email is rejected by the database but returns a 500. | **JPA** is the standard, **Hibernate** does the work, **Spring Data JPA** writes the repository. An entity can't be a record, because Hibernate creates an empty object and then fills in its fields. A `protected` empty constructor is for Hibernate; the `public` one is for my code. Layers paid off: the storage changed and the API didn't. | 30–35 min |
+| 4 | 2026-12-16 → 18 | Fixed the two 500s left by Day 3. `UserService` trims and lowercases emails (`Locale.ROOT`) and saves with `saveAndFlush`; a violation of `users_email_key` becomes `EmailAlreadyUsedException`, returned as a **409** problem detail, while any other broken rule is rethrown. Wrote my first service unit tests (a mocked repository, no Spring) and a controller test for the 409. Claude added uppercase and duplicate cases to Postman (19 requests, 48 assertions). | **Let the database decide:** check-then-save is a race; the `UNIQUE` constraint is the only safe check. Check the **constraint name**, since other rules break too. Hibernate sends SQL at **flush**, so `saveAndFlush` keeps the error inside my `try` even within a transaction. A test whose expected value is computed with the same code proves nothing. Removing a check and rerunning the tests shows whether they'd notice. | 1.5 h |
 
 **Week summary:** _(end of the week)_
 
@@ -307,6 +308,22 @@ Use many unit tests, a focused set of slice tests per controller, and a few full
 
 *Follow-up an interviewer might ask:* "Why can't a JPA entity be a Java record?" → Hibernate creates an empty object and then fills in its fields. A record has no empty constructor, and its fields are final. Records still suit DTOs.
 
+### Week 3, Day 4: Two requests sign up with the same email at the same moment. How do you make sure only one succeeds, and what does the other client see?
+
+*Answer:* the database decides. A `UNIQUE` constraint on the email column guarantees only one insert succeeds, however the requests interleave.
+
+**Why not check first:** "does this email exist?" followed by an insert is a **check-then-act race**. Both requests can see "no" and both insert. A pre-check can only give a friendlier error in the common case; the constraint is what's actually safe.
+
+**What happens to the loser:** its insert fails. In Spring that surfaces as a `DataIntegrityViolationException` whose cause, Hibernate's `ConstraintViolationException`, names the broken constraint. The service checks that the name is `users_email_key` (other rules, like a blank name, aren't duplicates) and throws a domain exception, `EmailAlreadyUsedException`, which the error handler returns as **409 Conflict** with a problem detail. Any other violation is rethrown and stays a 500.
+
+**Two details that matter:**
+1. **Normalize first.** Emails are trimmed and lowercased before saving, so `Ada@X.com` and `ada@x.com` collide.
+2. **Make the error happen where you catch it.** Hibernate sends SQL at flush or commit. With `save` inside a `@Transactional` method, the insert runs at commit, after the method returns, so the `catch` never fires. `saveAndFlush` sends it immediately.
+
+*In this project:* `UserService.create`, tested with a mocked repository that throws exactly what the database would.
+
+*Follow-up an interviewer might ask:* "Doesn't a 409 reveal that the email has an account?" → Yes, it allows **user enumeration**. Sign-up forms often accept that trade-off for usability, but login and password reset must give the same response whether or not the account exists.
+
 <!-- Template:
 ### Day N: <question>
 *Answer:* (core claim → trade-offs → how it applies in this project)
@@ -346,6 +363,8 @@ Every bug, confusing error and "why doesn't this work" moment goes here.
 | 2026-12-13 | After deleting the `given(...)` line, the GET test failed with a **500**, and the log showed `NullPointerException: Cannot invoke "User.id()" because "user" is null` | A mock that hasn't been programmed returns a default for every method: `null` for objects. The controller passed `null` to `UserResponse.from`, which threw; my `GlobalExceptionHandler` turned it into the generic 500. | Put the `given(...)` line back (the deletion was an experiment). | Program every mock call the code path needs. In a long failure log, read three places: the `ERROR` line and the first stack frames in **my** code, the request/response dump, and the expected-vs-actual at the bottom. Bonus: it showed the 500 handler hides internals. |
 | 2026-12-13 | Code review: the POST 201 test passed although the JSON sent `user@example.com` and the mock returned `ada@example.com` | The mock was programmed with `create(any())`, which matches anything, including `null`. The test couldn't tell whether the request body ever reached the service: `userService.create(null)` would also pass. | Programmed the mock with the exact `CreateUserRequest` (records compare by value) and made the JSON match. A wrong request now gets no match, `null`, and a failing 500. | A test can pass for the wrong reason. Use `any()` only when the argument doesn't matter to the behaviour under test. |
 | 2026-12-13 | Running the whole suite: `contextLoads()` failed with *"Connection to localhost:5432 refused"* | `@SpringBootTest` starts the full app, which needs Postgres, and the containers weren't running. The four slice tests passed, because they don't touch the database. | `make up` before running the full suite. Testcontainers (Week 3) will start a database for the test automatically. | A test that depends on something outside the build fails for reasons unrelated to the code. Slices avoid that; integration tests should bring their own dependencies. |
+| 2026-12-16 | The new 409 controller test failed with `NoInteractionsWanted`, pointing at `UserController.create` | I copied `then(userService).shouldHaveNoInteractions()` from the 400 test. There, validation stops the request before the service is called. Here the service **is** called: it's the part that reports the duplicate. | Deleted that line. | Copy a test's setup, but think about each assertion again: it encodes what *this* scenario should do. |
+| 2026-12-18 | Review experiment: removing the `users_email_key` name check from `UserService` left every test passing | No test covered "some other rule broke". Without the check, a blank name would have been reported as "Email is already in use". | Added `create_otherConstraintViolation_rethrowsOriginalException`; with the check removed, it fails. | Tests prove only what they cover. Deleting or breaking a line on purpose shows whether the tests notice. |
 | | | | | |
 
 ---
@@ -412,6 +431,9 @@ Significant decisions also get a full ADR in [docs/adr](adr/).
 | 2026-12-15 | Sequential Flyway versions (`V1`, `V2`, …), applied when the service starts | Simple and readable, and I'm the only one adding migrations; startup migration suits a small service | Timestamp versions (better for teams working in parallel); a separate deployment step (better for large or slow migrations) | |
 | 2026-12-15 | One `User` class as both the JPA entity and the domain model | Simple, with no mapping code; DTOs already keep it out of the API | A separate `UserEntity` mapped to a `User` record (better isolation, more boilerplate) | |
 | 2026-12-15 | No setters on `User`; the id is set only by Hibernate | Nothing updates a user yet, so nothing can change one by accident | Generated getters and setters for every field | |
+| 2026-12-16 | Duplicates are detected by the `UNIQUE` constraint alone, with no "does it exist?" query first | A pre-check is a race and adds a query; the constraint is the real guarantee | A pre-check plus the constraint | |
+| 2026-12-16 | `saveAndFlush` in `create` | The error must happen inside the `try`, including once `create` becomes `@Transactional` (Week 5) | `save` (works today only because there's no surrounding transaction) | |
+| 2026-12-16 | Lowercase with `Locale.ROOT`; keep the original exception as the cause of `EmailAlreadyUsedException` | Lowercasing depends on the machine's language (Turkish `I`); the cause keeps the real reason in logs | `toLowerCase()` with the default locale; a new exception without a cause | |
 | | | | | |
 
 ---
@@ -527,6 +549,10 @@ One-line definitions as a quick index. Full explanations are in [docs/notes](not
 | Spring Data JPA | Writes the repository implementation at startup from an interface. | `UserRepository extends JpaRepository<User, UUID>` | 3 |
 | Entity | A class mapped to a table; one object is one row, identified by its `@Id`. | `User` | 3 |
 | N+1 problem | One query loads a list, then one more runs for each item in it. A common hidden cost of ORMs. | To watch for with relationships | 3 |
+| Flush | Hibernate sending its queued SQL to the database. Not a commit: the transaction can still roll back. Happens before commit, before some queries, or on `saveAndFlush`. | `saveAndFlush` in `create` | 3 |
+| `DataIntegrityViolationException` | Spring's exception for a broken database rule; its cause says which constraint. | Duplicate email | 3 |
+| `@BeforeEach` | A JUnit method that runs before every test in the class, for shared setup. | `UserServiceTest` | 3 |
+| User enumeration | Learning whether an account exists from how the system responds. | The 409 on sign-up | 3 |
 | | | | |
 
 Coming up: JPA/Hibernate, Flyway migrations, JWT/JWKS, RBAC, optimistic locking, cache-aside, idempotency, transactional outbox, circuit breaker, consumer groups, DLQ, RED metrics, distributed tracing, saga, CQRS.
@@ -689,4 +715,4 @@ Read alongside the week that uses it, not all up front.
 
 ---
 
-_Last updated: 2026-12-15 · Current: Week 3, Day 3 done → next: Week 3, Day 4 (save emails in lowercase; duplicate email → 409). Optional follow-ups: a 500 test proving internals stay hidden; load Mockito as a Java agent. Fill in post #1's reactions and post #2's numbers in the archive._
+_Last updated: 2026-12-18 · Current: Week 3, Day 4 done → next: Week 3, Day 5 (Testcontainers: integration tests against a real Postgres started by the test). Optional follow-ups: a 500 test proving internals stay hidden; load Mockito as a Java agent. Fill in post #1's reactions and post #2's numbers in the archive._
